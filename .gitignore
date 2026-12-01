@@ -1,0 +1,4 @@
+git commit -m "Initial commit: Mel Quiz platform"
+git branch -M main
+git remote add origin git@github.com:Mellodine/mel-quiz.git
+git push -u origin main

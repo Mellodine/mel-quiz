@@ -1,0 +1,18 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # Пробрасываем заголовок Authorization в PHP (важно для Apache)
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Запрещаем доступ к скрытым файлам (.git, .env и т.д.)
+    RewriteRule "(^|/)\." - [F]
+
+    # Если запрашивается существующий файл или папка — отдаём напрямую
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Всё остальное отправляем в index.php
+    RewriteRule ^ index.php [L]
+</IfModule>
