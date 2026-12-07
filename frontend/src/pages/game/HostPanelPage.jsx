@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import {
-  Plus, Trash2, Crown, Play, Pause, Square, Clock, CheckCircle2,
+  Plus, Trash2, Crown, Play, Square, Clock, CheckCircle2,
   ArrowLeft, Flag, Users, Sparkles
 } from 'lucide-react';
 import { useRoomPolling } from '../../hooks/useRoomPolling';
@@ -52,14 +52,19 @@ export default function HostPanelPage() {
     setTeamName('');
   };
 
-  const groupedBoard = useMemo(() => {
+  // Группировка табло на пульте ведущего по категориям (темам)
+  const groupedBoardByCategory = useMemo(() => {
     if (!state?.board_questions) return [];
     const map = new Map();
     state.board_questions.forEach((q) => {
-      if (!map.has(q.points)) map.set(q.points, []);
-      map.get(q.points).push(q);
+      const cat = q.category || 'Общая тема';
+      if (!map.has(cat)) map.set(cat, []);
+      map.get(cat).push(q);
     });
-    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+    return Array.from(map.entries()).map(([cat, qList]) => [
+      cat,
+      [...qList].sort((a, b) => a.points - b.points || a.sort_order - b.sort_order || a.id - b.id),
+    ]);
   }, [state?.board_questions]);
 
   if (loading) {
@@ -139,7 +144,6 @@ export default function HostPanelPage() {
             </div>
           </form>
 
-          {/* Список созданных команд и назначение капитана */}
           <div className="space-y-3">
             {teams.map((t) => (
               <div key={t.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
@@ -192,28 +196,41 @@ export default function HostPanelPage() {
       )}
 
       {/* ================================================================= */}
-      {/* ВЫБОР ВОПРОСА НА ТАБЛО                                            */}
+      {/* ВЫБОР ВОПРОСА НА ТАБЛО (ПО КАТЕГОРИЯМ)                           */}
       {/* ================================================================= */}
       {room.status === 'board' && (
         <div className="space-y-4">
-          <h2 className="font-bold text-base text-slate-200">Выберите вопрос для запуска:</h2>
-          {groupedBoard.map(([points, qList]) => (
-            <div key={points} className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-              <div className="text-xs font-bold text-indigo-400 uppercase mb-2.5">{points} баллов</div>
+          <h2 className="font-bold text-base text-slate-200">Выберите тему и номинал вопроса:</h2>
+          {groupedBoardByCategory.map(([categoryName, qList]) => (
+            <div key={categoryName} className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <div className="text-xs font-bold text-blue-400 uppercase tracking-wider mb-2.5">
+                {categoryName}
+              </div>
               <div className="space-y-2">
                 {qList.map((q) => (
                   <button
                     key={q.id}
                     onClick={() => hostAction('/select-question', 'POST', { question_id: q.id })}
-                    className={`w-full text-left p-3 rounded-xl border flex items-center justify-between transition cursor-pointer ${
+                    className={`w-full text-left p-3 rounded-xl border flex items-center justify-between gap-2 transition cursor-pointer ${
                       q.is_played
                         ? 'bg-slate-950/50 border-slate-800/50 text-slate-500'
                         : 'bg-slate-950 border-slate-800 hover:border-indigo-500 text-white'
                     }`}
                   >
-                    <span className="text-sm font-medium pr-2">{q.title}</span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-lg font-mono font-bold text-xs shrink-0 ${
+                          q.is_played
+                            ? 'bg-slate-800/60 text-slate-500'
+                            : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {q.points}
+                      </span>
+                      <span className="text-sm font-medium truncate">{q.title}</span>
+                    </div>
                     <span className="text-xs px-2 py-0.5 rounded bg-slate-800 shrink-0">
-                      {q.is_played ? 'Сыгран' : `${q.time_limit_sec}с`}
+                      {q.is_played ? '✓ Сыгран' : `${q.time_limit_sec}с`}
                     </span>
                   </button>
                 ))}
@@ -230,13 +247,14 @@ export default function HostPanelPage() {
         <div className="space-y-5">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-              <span>Номинал: {cq.points}</span>
+              <span>
+                {cq.category ? `${cq.category} • ` : ''}Номинал: {cq.points}
+              </span>
               <span>Таймер: {cq.time_limit_sec} сек</span>
             </div>
             <h2 className="font-bold text-lg">{cq.title}</h2>
           </div>
 
-          {/* Карточки для поочерёдного запуска на ТВ */}
           <div className="space-y-2.5">
             <div className="text-xs font-semibold text-slate-400 uppercase">Карточки вопроса (пуск на ТВ):</div>
             {cq.cards.map((card, idx) => {
@@ -285,7 +303,6 @@ export default function HostPanelPage() {
             })}
           </div>
 
-          {/* Статус ответов команд в Фазе 2 */}
           {room.status === 'voting' && (
             <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4">
               <div className="flex items-center justify-between mb-3">
@@ -310,7 +327,6 @@ export default function HostPanelPage() {
             </div>
           )}
 
-          {/* Кнопки переключения фаз */}
           <div className="space-y-2.5 pt-2">
             {room.status === 'presentation' && (
               <button

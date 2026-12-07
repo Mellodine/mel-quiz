@@ -2,10 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, Plus, Pencil, Trash2, Clock, CheckCircle2, Music, Video,
-  Image as ImageIcon, FileText, Play, Square, FolderOpen, X, Save, Globe, FileEdit
+  Image as ImageIcon, FileText, Play, Square, FolderOpen, X, Save, Globe, FileEdit, Palette, RotateCcw, Layers
 } from 'lucide-react';
 import { apiRequest } from '../../api/client';
 import MediaBrowser from '../../components/MediaBrowser';
+
+const THEME_PRESETS = [
+  { label: 'Стандарт (тёмный)', bg: '', card: '' },
+  { label: 'Глубокий индиго', bg: '#0f172a', card: '#1e1b4b' },
+  { label: 'Изумрудный', bg: '#022c22', card: '#064e3b' },
+  { label: 'Бордовый', bg: '#2a0a12', card: '#4c0519' },
+  { label: 'Фиолетовый неон', bg: '#1e1035', card: '#3b0764' },
+  { label: 'Океан', bg: '#082f49', card: '#0c4a6e' },
+];
 
 const EMPTY_CARD = () => ({
   card_type: 'text',
@@ -17,18 +26,27 @@ const EMPTY_CARD = () => ({
   is_correct: 0,
 });
 
-const EMPTY_FORM = (defaultPoints = 100) => ({
+const EMPTY_FORM = (presetCategory = '', presetPoints = 100) => ({
   id: null,
   title: '',
-  points: defaultPoints,
+  category: presetCategory,
+  points: presetPoints,
   time_limit_sec: 30,
   sort_order: 0,
+  bg_color: '',
+  bg_image_id: null,
+  bg_image: null,
+  card_color: '',
   answer_type: 'text',
   answer_text: '',
   answer_media_id: null,
   answer_media: null,
   answer_start_sec: 0,
   answer_end_sec: '',
+  answer_audio_id: null,
+  answer_audio: null,
+  answer_audio_start_sec: 0,
+  answer_audio_end_sec: '',
   cards: [
     { ...EMPTY_CARD(), is_correct: 1 },
     EMPTY_CARD(),
@@ -44,21 +62,16 @@ export default function ProjectEditorPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Редактирование названия проекта
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
 
-  // Модалка создания/редактирования вопроса
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM(100));
+  const [form, setForm] = useState(EMPTY_FORM('', 100));
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
-  // Модалка выбора файла из Медиатеки
-  // target: { scope: 'card', index: number } | { scope: 'answer' } | null
   const [mediaPickerTarget, setMediaPickerTarget] = useState(null);
 
-  // Предпрослушивание обрезанного аудио-отрезка в конструкторе
   const [previewKey, setPreviewKey] = useState(null);
   const previewAudioRef = useRef(new Audio());
   const previewTimerRef = useRef(null);
@@ -118,15 +131,24 @@ export default function ProjectEditorPage() {
     }, 100);
   };
 
-  // Группируем вопросы по номиналам (100, 200, 300...) как на табло ТВ
-  const groupedQuestions = useMemo(() => {
+  // Группируем вопросы по категориям (строки табло «Своей игры»), внутри сортируем по номиналу (100, 200, 300...)
+  const groupedByCategory = useMemo(() => {
     const map = new Map();
     questions.forEach((q) => {
-      if (!map.has(q.points)) map.set(q.points, []);
-      map.get(q.points).push(q);
+      const cat = q.category || 'Общая тема';
+      if (!map.has(cat)) map.set(cat, []);
+      map.get(cat).push(q);
     });
-    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+    return Array.from(map.entries()).map(([cat, items]) => [
+      cat,
+      [...items].sort((a, b) => a.points - b.points || a.sort_order - b.sort_order || a.id - b.id),
+    ]);
   }, [questions]);
+
+  const existingCategories = useMemo(
+    () => groupedByCategory.map(([cat]) => cat),
+    [groupedByCategory]
+  );
 
   const handleSaveProjectTitle = async () => {
     if (!titleDraft.trim() || titleDraft.trim() === project.title) {
@@ -160,10 +182,10 @@ export default function ProjectEditorPage() {
     }
   };
 
-  const openCreateQuestion = (presetPoints = 100) => {
+  const openCreateQuestion = (presetCategory = '', presetPoints = 100) => {
     stopAudioPreview();
     setFormError('');
-    setForm(EMPTY_FORM(presetPoints));
+    setForm(EMPTY_FORM(presetCategory, presetPoints));
     setModalOpen(true);
   };
 
@@ -173,15 +195,24 @@ export default function ProjectEditorPage() {
     setForm({
       id: q.id,
       title: q.title,
+      category: q.category || 'Общая тема',
       points: q.points,
       time_limit_sec: q.time_limit_sec,
       sort_order: q.sort_order,
+      bg_color: q.bg_color || '',
+      bg_image_id: q.bg_image_id || null,
+      bg_image: q.bg_image || null,
+      card_color: q.card_color || '',
       answer_type: q.answer_type || 'text',
       answer_text: q.answer_text || '',
-      answer_media_id: q.answer_media_id,
-      answer_media: q.answer_media,
+      answer_media_id: q.answer_media_id || null,
+      answer_media: q.answer_media || null,
       answer_start_sec: q.answer_start_sec ?? 0,
       answer_end_sec: q.answer_end_sec ?? '',
+      answer_audio_id: q.answer_audio_id || null,
+      answer_audio: q.answer_audio || null,
+      answer_audio_start_sec: q.answer_audio_start_sec ?? 0,
+      answer_audio_end_sec: q.answer_audio_end_sec ?? '',
       cards: q.cards?.length
         ? q.cards.map((c) => ({
             card_type: c.card_type,
@@ -229,13 +260,28 @@ export default function ProjectEditorPage() {
         start_sec: 0,
         end_sec: mediaItem.duration_sec ?? '',
       });
-    } else if (mediaPickerTarget.scope === 'answer') {
+    } else if (mediaPickerTarget.scope === 'answer_visual') {
       setForm((prev) => ({
         ...prev,
+        answer_type: mediaItem.media_type === 'video' ? 'video' : 'image',
         answer_media_id: mediaItem.id,
         answer_media: mediaItem,
         answer_start_sec: 0,
         answer_end_sec: mediaItem.duration_sec ?? '',
+      }));
+    } else if (mediaPickerTarget.scope === 'answer_audio') {
+      setForm((prev) => ({
+        ...prev,
+        answer_audio_id: mediaItem.id,
+        answer_audio: mediaItem,
+        answer_audio_start_sec: 0,
+        answer_audio_end_sec: mediaItem.duration_sec ?? '',
+      }));
+    } else if (mediaPickerTarget.scope === 'bg_image') {
+      setForm((prev) => ({
+        ...prev,
+        bg_image_id: mediaItem.id,
+        bg_image: mediaItem,
       }));
     }
 
@@ -251,14 +297,21 @@ export default function ProjectEditorPage() {
     try {
       const payload = {
         title: form.title,
+        category: form.category.trim() || 'Общая тема',
         points: Number(form.points) || 100,
         time_limit_sec: Number(form.time_limit_sec) || 30,
         sort_order: Number(form.sort_order) || 0,
-        answer_type: form.answer_type,
+        bg_color: form.bg_color || null,
+        bg_image_id: form.bg_image_id || null,
+        card_color: form.card_color || null,
+        answer_type: form.answer_media_id ? form.answer_type : 'text',
         answer_text: form.answer_text,
-        answer_media_id: form.answer_type === 'text' ? null : form.answer_media_id,
+        answer_media_id: form.answer_media_id || null,
         answer_start_sec: form.answer_start_sec === '' ? 0 : Number(form.answer_start_sec),
         answer_end_sec: form.answer_end_sec === '' ? null : Number(form.answer_end_sec),
+        answer_audio_id: form.answer_audio_id || null,
+        answer_audio_start_sec: form.answer_audio_start_sec === '' ? 0 : Number(form.answer_audio_start_sec),
+        answer_audio_end_sec: form.answer_audio_end_sec === '' ? null : Number(form.answer_audio_end_sec),
         cards: form.cards.map((c) => ({
           card_type: c.card_type,
           text_content: c.text_content,
@@ -347,13 +400,12 @@ export default function ProjectEditorPage() {
               </div>
             )}
             <p className="text-xs text-slate-400 mt-0.5">
-              Всего вопросов: {questions.length} • Номиналов на табло: {groupedQuestions.length}
+              Всего вопросов: {questions.length} • Категорий на табло: {groupedByCategory.length}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Переключатель Черновик / Опубликован */}
           <button
             onClick={handleToggleStatus}
             className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 border transition cursor-pointer ${
@@ -376,7 +428,7 @@ export default function ProjectEditorPage() {
           </button>
 
           <button
-            onClick={() => openCreateQuestion(100)}
+            onClick={() => openCreateQuestion('', 100)}
             className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -391,15 +443,15 @@ export default function ProjectEditorPage() {
         </div>
       )}
 
-      {/* Сетка вопросов, сгруппированная по стоимости (как на табло ТВ) */}
-      {groupedQuestions.length === 0 ? (
+      {/* Сетка вопросов по категориям (строки табло «Своей игры») */}
+      {groupedByCategory.length === 0 ? (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center">
           <p className="text-slate-300 font-medium mb-1">В этом квизе пока нет вопросов</p>
           <p className="text-slate-500 text-sm mb-5">
-            Добавьте вопросы с номиналами 100, 200, 300... Система автоматически сгруппирует их в сетку на экране ТВ.
+            Указывайте категорию (тему) и номинал (100, 200, 300, 400, 500) — система выстроит классическое табло «Своей игры».
           </p>
           <button
-            onClick={() => openCreateQuestion(100)}
+            onClick={() => openCreateQuestion('', 100)}
             className="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -408,86 +460,109 @@ export default function ProjectEditorPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          {groupedQuestions.map(([points, items]) => (
-            <div key={points} className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <span className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-sm shadow-md shadow-indigo-600/20">
-                    {points} баллов
-                  </span>
-                  <span className="text-xs text-slate-400">{items.length} вопр. в ряду</span>
+          {groupedByCategory.map(([categoryName, items]) => {
+            const maxPoints = items.reduce((max, item) => Math.max(max, item.points), 0);
+            const nextPresetPoints = maxPoints > 0 ? maxPoints + 100 : 100;
+
+            return (
+              <div key={categoryName} className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-3">
+                    <span className="px-3.5 py-1.5 rounded-xl bg-blue-600 text-white font-bold text-sm shadow-md shadow-blue-600/20 flex items-center gap-2">
+                      <Layers className="w-4 h-4" />
+                      {categoryName}
+                    </span>
+                    <span className="text-xs text-slate-400">{items.length} вопр. в теме</span>
+                  </div>
+
+                  <button
+                    onClick={() => openCreateQuestion(categoryName, nextPresetPoints)}
+                    className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Добавить в тему ({nextPresetPoints})
+                  </button>
                 </div>
 
-                <button
-                  onClick={() => openCreateQuestion(points)}
-                  className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Добавить за {points}
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {items.map((q) => (
-                  <div
-                    key={q.id}
-                    className="bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-xl p-4 flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-                        <span className="flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5 text-indigo-400" />
-                          {q.time_limit_sec} сек
-                        </span>
-                        <span>Карточек: {q.cards?.length || 0}</span>
-                      </div>
-
-                      <h3 className="text-sm font-semibold text-white mb-3 line-clamp-2">{q.title}</h3>
-
-                      {/* Мини-бейджи карточек */}
-                      <div className="flex flex-wrap gap-1.5 mb-4">
-                        {q.cards?.map((c, idx) => (
-                          <span
-                            key={c.id || idx}
-                            className={`text-[11px] px-2 py-0.5 rounded-md flex items-center gap-1 border ${
-                              c.is_correct
-                                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                                : 'bg-slate-900 border-slate-800 text-slate-400'
-                            }`}
-                          >
-                            {c.card_type === 'audio' && <Music className="w-3 h-3" />}
-                            {c.card_type === 'video' && <Video className="w-3 h-3" />}
-                            {c.card_type === 'image' && <ImageIcon className="w-3 h-3" />}
-                            {c.card_type === 'text' && <FileText className="w-3 h-3" />}
-                            <span className="truncate max-w-[110px]">
-                              {c.text_content || c.media?.original_name || `Карточка #${idx + 1}`}
-                            </span>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {items.map((q) => (
+                    <div
+                      key={q.id}
+                      className="bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-xl p-4 flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+                          <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 font-bold">
+                            {q.points}
                           </span>
-                        ))}
+                          <div className="flex items-center gap-2">
+                            {q.bg_color && (
+                              <span
+                                className="w-3.5 h-3.5 rounded-full border border-white/20"
+                                style={{ backgroundColor: q.bg_color }}
+                                title={`Цвет фона: ${q.bg_color}`}
+                              />
+                            )}
+                            {q.card_color && (
+                              <span
+                                className="w-3.5 h-3.5 rounded-sm border border-white/20"
+                                style={{ backgroundColor: q.card_color }}
+                                title={`Цвет карточек: ${q.card_color}`}
+                              />
+                            )}
+                            <span className="flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5 text-indigo-400" />
+                              {q.time_limit_sec}с
+                            </span>
+                          </div>
+                        </div>
+
+                        <h3 className="text-sm font-semibold text-white mb-3 line-clamp-2">{q.title}</h3>
+
+                        <div className="flex flex-wrap gap-1.5 mb-4">
+                          {q.cards?.map((c, idx) => (
+                            <span
+                              key={c.id || idx}
+                              className={`text-[11px] px-2 py-0.5 rounded-md flex items-center gap-1 border ${
+                                c.is_correct
+                                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                                  : 'bg-slate-900 border-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {c.card_type === 'audio' && <Music className="w-3 h-3" />}
+                              {c.card_type === 'video' && <Video className="w-3 h-3" />}
+                              {c.card_type === 'image' && <ImageIcon className="w-3 h-3" />}
+                              {c.card_type === 'text' && <FileText className="w-3 h-3" />}
+                              <span className="truncate max-w-[110px]">
+                                {c.text_content || c.media?.original_name || `Карточка #${idx + 1}`}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-3 border-t border-slate-800/80">
+                        <button
+                          onClick={() => openEditQuestion(q)}
+                          className="flex-1 py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Редактировать
+                        </button>
+                        <button
+                          onClick={() => handleDeleteQuestion(q)}
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-red-500/20 text-slate-400 hover:text-red-400 cursor-pointer"
+                          title="Удалить вопрос"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-2 pt-3 border-t border-slate-800/80">
-                      <button
-                        onClick={() => openEditQuestion(q)}
-                        className="flex-1 py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        Редактировать
-                      </button>
-                      <button
-                        onClick={() => handleDeleteQuestion(q)}
-                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-red-500/20 text-slate-400 hover:text-red-400 cursor-pointer"
-                        title="Удалить вопрос"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -519,9 +594,29 @@ export default function ProjectEditorPage() {
                 </div>
               )}
 
-              {/* 1. Основные параметры вопроса */}
+              {/* 1. Основные параметры вопроса: Категория, Заголовок, Номинал, Таймер */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                <div className="md:col-span-6">
+                <div className="md:col-span-4">
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Категория / Тема на табло *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    list="existing-categories"
+                    value={form.category}
+                    onChange={(e) => setForm({ ...form, category: e.target.value })}
+                    placeholder="Например: Сны, Музыка, Кино"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+                  />
+                  <datalist id="existing-categories">
+                    {existingCategories.map((cat) => (
+                      <option key={cat} value={cat} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div className="md:col-span-4">
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">
                     Заголовок / текст вопроса *
                   </label>
@@ -530,18 +625,19 @@ export default function ProjectEditorPage() {
                     required
                     value={form.title}
                     onChange={(e) => setForm({ ...form, title: e.target.value })}
-                    placeholder="Например: Угадайте трек по вступлению"
+                    placeholder="Например: Угадайте трек"
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
                   />
                 </div>
 
-                <div className="md:col-span-3">
+                <div className="md:col-span-2">
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                    Номинал (баллы)
+                    Номинал
                   </label>
                   <input
                     type="number"
-                    min={1}
+                    min={10}
+                    step={10}
                     required
                     value={form.points}
                     onChange={(e) => setForm({ ...form, points: e.target.value })}
@@ -549,9 +645,9 @@ export default function ProjectEditorPage() {
                   />
                 </div>
 
-                <div className="md:col-span-3">
+                <div className="md:col-span-2">
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                    Таймер (секунд)
+                    Таймер (сек)
                   </label>
                   <input
                     type="number"
@@ -565,7 +661,139 @@ export default function ProjectEditorPage() {
                 </div>
               </div>
 
-              {/* 2. Карточки внутри вопроса */}
+              {/* 2. Дизайн и цвета экрана ТВ для этого вопроса */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <Palette className="w-4 h-4 text-indigo-400" />
+                    <h3 className="text-sm font-bold text-white">Дизайн вопроса на экране ТВ</h3>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {THEME_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            bg_color: preset.bg,
+                            card_color: preset.card,
+                          }))
+                        }
+                        className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 flex items-center gap-1.5 cursor-pointer"
+                        title={preset.label}
+                      >
+                        <span
+                          className="w-3 h-3 rounded-full border border-white/20"
+                          style={{ backgroundColor: preset.bg || '#020617' }}
+                        />
+                        <span>{preset.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Цвет фона экрана ТВ</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={form.bg_color || '#020617'}
+                        onChange={(e) => setForm({ ...form, bg_color: e.target.value })}
+                        className="w-10 h-9 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer p-0.5"
+                      />
+                      <input
+                        type="text"
+                        value={form.bg_color}
+                        onChange={(e) => setForm({ ...form, bg_color: e.target.value })}
+                        placeholder="По умолчанию (#020617)"
+                        className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white font-mono"
+                      />
+                      {form.bg_color && (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, bg_color: '' })}
+                          className="p-2 text-slate-400 hover:text-white cursor-pointer"
+                          title="Сбросить цвет фона"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Цвет карточек вариантов</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={form.card_color || '#0f172a'}
+                        onChange={(e) => setForm({ ...form, card_color: e.target.value })}
+                        className="w-10 h-9 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer p-0.5"
+                      />
+                      <input
+                        type="text"
+                        value={form.card_color}
+                        onChange={(e) => setForm({ ...form, card_color: e.target.value })}
+                        placeholder="По умолчанию (#0f172a)"
+                        className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white font-mono"
+                      />
+                      {form.card_color && (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, card_color: '' })}
+                          className="p-2 text-slate-400 hover:text-white cursor-pointer"
+                          title="Сбросить цвет карточек"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Фоновая картинка / GIF (необязательно)</label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMediaPickerTarget({
+                            scope: 'bg_image',
+                            allowedType: 'image',
+                          })
+                        }
+                        className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5 text-indigo-400" />
+                        {form.bg_image ? 'Заменить фон' : 'Выбрать фон'}
+                      </button>
+
+                      {form.bg_image && (
+                        <>
+                          <img
+                            src={form.bg_image.url}
+                            alt=""
+                            className="w-9 h-9 rounded-lg object-cover border border-slate-700 shrink-0 bg-black"
+                          />
+                          <span className="text-xs text-slate-300 truncate">{form.bg_image.original_name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, bg_image_id: null, bg_image: null })}
+                            className="text-slate-400 hover:text-red-400 cursor-pointer shrink-0"
+                            title="Убрать фоновую картинку"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Карточки внутри вопроса */}
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <div>
@@ -600,7 +828,6 @@ export default function ProjectEditorPage() {
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-bold text-slate-400">#{idx + 1}</span>
 
-                            {/* Выбор типа карточки */}
                             <select
                               value={card.card_type}
                               onChange={(e) =>
@@ -615,10 +842,9 @@ export default function ProjectEditorPage() {
                               <option value="text">Текст</option>
                               <option value="audio">Аудио</option>
                               <option value="video">Видео</option>
-                              <option value="image">Картинка</option>
+                              <option value="image">Картинка / GIF</option>
                             </select>
 
-                            {/* Флаг правильного ответа */}
                             <button
                               type="button"
                               onClick={() => updateCard(idx, { is_correct: card.is_correct ? 0 : 1 })}
@@ -646,7 +872,6 @@ export default function ProjectEditorPage() {
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                          {/* Текст / подпись карточки */}
                           <div className={card.card_type === 'text' ? 'md:col-span-12' : 'md:col-span-6'}>
                             <input
                               type="text"
@@ -661,7 +886,6 @@ export default function ProjectEditorPage() {
                             />
                           </div>
 
-                          {/* Выбор медиафайла (если тип не text) */}
                           {card.card_type !== 'text' && (
                             <div className="md:col-span-6 flex items-center gap-2">
                               <button
@@ -680,15 +904,23 @@ export default function ProjectEditorPage() {
                               </button>
 
                               {card.media && (
-                                <span className="text-xs text-slate-300 truncate">
-                                  {card.media.original_name}
-                                </span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {card.card_type === 'image' && (
+                                    <img
+                                      src={card.media.url}
+                                      alt=""
+                                      className="w-10 h-10 rounded-lg object-cover border border-slate-700 shrink-0 bg-black"
+                                    />
+                                  )}
+                                  <span className="text-xs text-slate-300 truncate">
+                                    {card.media.original_name}
+                                  </span>
+                                </div>
                               )}
                             </div>
                           )}
                         </div>
 
-                        {/* Таймкоды обрезки для аудио и предпрослушивание */}
                         {card.card_type === 'audio' && card.media && (
                           <div className="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap items-center gap-3">
                             <div className="flex items-center gap-1.5 text-xs text-slate-400">
@@ -748,119 +980,187 @@ export default function ProjectEditorPage() {
                 </div>
               </div>
 
-              {/* 3. Мультимедийный блок правильного ответа (Фаза 3) */}
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                <h3 className="text-sm font-bold text-white mb-1">
-                  Блок правильного ответа (показывается на ТВ в Фазе 3)
-                </h3>
-                <p className="text-xs text-slate-400 mb-3">
-                  Например, припев загаданного трека, кадр из фильма или текстовое пояснение
-                </p>
-
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 mb-3">
-                  <div className="md:col-span-3">
-                    <label className="block text-xs text-slate-400 mb-1">Тип ответа</label>
-                    <select
-                      value={form.answer_type}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          answer_type: e.target.value,
-                          answer_media_id: null,
-                          answer_media: null,
-                        })
-                      }
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
-                    >
-                      <option value="text">Только текст</option>
-                      <option value="audio">Аудио + текст</option>
-                      <option value="video">Видео + текст</option>
-                      <option value="image">Картинка + текст</option>
-                    </select>
-                  </div>
-
-                  <div className="md:col-span-9">
-                    <label className="block text-xs text-slate-400 mb-1">Текст ответа / пояснение</label>
-                    <input
-                      type="text"
-                      value={form.answer_text}
-                      onChange={(e) => setForm({ ...form, answer_text: e.target.value })}
-                      placeholder="Например: T & Sugah - Lo Lo (feat. Grace Barton)"
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
+              {/* 4. Мультимедийный блок правильного ответа (Фаза 3) */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-4">
+                <div>
+                  <h3 className="text-sm font-bold text-white mb-1">
+                    Блок правильного ответа (показывается на ТВ в Фазе 3)
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Можно одновременно задать текст, GIF-анимацию/картинку/видео и музыку или звуковую отбивку
+                  </p>
                 </div>
 
-                {form.answer_type !== 'text' && (
-                  <div className="flex flex-wrap items-center gap-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setMediaPickerTarget({
-                          scope: 'answer',
-                          allowedType: form.answer_type,
-                        })
-                      }
-                      className="px-3 py-2 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                      {form.answer_media ? 'Заменить медиа ответа' : 'Выбрать медиа ответа'}
-                    </button>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Текст ответа / пояснение</label>
+                  <input
+                    type="text"
+                    value={form.answer_text}
+                    onChange={(e) => setForm({ ...form, answer_text: e.target.value })}
+                    placeholder="Например: Правильный ответ — Зелёный! (или название трека)"
+                    className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
 
-                    {form.answer_media && (
-                      <span className="text-xs text-slate-300">{form.answer_media.original_name}</span>
-                    )}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5">
+                    <div className="text-xs font-semibold text-slate-200 mb-2 flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5 text-indigo-400" />
+                      Визуал ответа (GIF / Картинка / Видео)
+                    </div>
 
-                    {form.answer_type === 'audio' && form.answer_media && (
-                      <div className="flex flex-wrap items-center gap-3 ml-auto">
-                        <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                          <span>Старт:</span>
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            value={form.answer_start_sec}
-                            onChange={(e) => setForm({ ...form, answer_start_sec: e.target.value })}
-                            className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white text-xs"
-                          />
-                        </div>
-                        <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                          <span>Конец:</span>
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            value={form.answer_end_sec}
-                            onChange={(e) => setForm({ ...form, answer_end_sec: e.target.value })}
-                            className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white text-xs"
-                          />
-                        </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMediaPickerTarget({
+                            scope: 'answer_visual',
+                            allowedType: 'all',
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        {form.answer_media ? 'Заменить визуал' : 'Выбрать GIF / Фото / Видео'}
+                      </button>
+
+                      {form.answer_media && (
                         <button
                           type="button"
                           onClick={() =>
-                            toggleAudioSegmentPreview(
-                              'answer-preview',
-                              form.answer_media.url,
-                              form.answer_start_sec,
-                              form.answer_end_sec
-                            )
+                            setForm({
+                              ...form,
+                              answer_type: 'text',
+                              answer_media_id: null,
+                              answer_media: null,
+                            })
                           }
-                          className="px-3 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 text-xs font-medium flex items-center gap-1 cursor-pointer"
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 text-slate-400 hover:text-red-400 cursor-pointer"
+                          title="Убрать визуал"
                         >
-                          {previewKey === 'answer-preview' ? (
-                            <>
-                              <Square className="w-3 h-3 fill-current" /> Стоп
-                            </>
-                          ) : (
-                            <>
-                              <Play className="w-3 h-3 fill-current" /> Превью
-                            </>
-                          )}
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
+                      )}
+                    </div>
+
+                    {form.answer_media && (
+                      <div className="mt-2.5 flex items-center gap-2.5">
+                        {form.answer_media.media_type === 'image' && (
+                          <img
+                            src={form.answer_media.url}
+                            alt=""
+                            className="w-14 h-14 rounded-lg object-cover border border-slate-700"
+                          />
+                        )}
+                        <div className="text-xs text-slate-300 truncate">
+                          {form.answer_media.original_name}
+                        </div>
                       </div>
                     )}
                   </div>
-                )}
+
+                  <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5">
+                    <div className="text-xs font-semibold text-slate-200 mb-2 flex items-center gap-1.5">
+                      <Music className="w-3.5 h-3.5 text-emerald-400" />
+                      Музыка / Звук при показе ответа
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMediaPickerTarget({
+                            scope: 'answer_audio',
+                            allowedType: 'audio',
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        {form.answer_audio ? 'Заменить аудио' : 'Выбрать трек / отбивку'}
+                      </button>
+
+                      {form.answer_audio && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              answer_audio_id: null,
+                              answer_audio: null,
+                              answer_audio_start_sec: 0,
+                              answer_audio_end_sec: '',
+                            })
+                          }
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 text-slate-400 hover:text-red-400 cursor-pointer"
+                          title="Убрать аудио"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {form.answer_audio && (
+                      <div className="mt-2.5 space-y-2">
+                        <div className="text-xs text-slate-300 truncate">
+                          {form.answer_audio.original_name}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex items-center gap-1 text-xs text-slate-400">
+                            <span>Старт:</span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              value={form.answer_audio_start_sec}
+                              onChange={(e) =>
+                                setForm({ ...form, answer_audio_start_sec: e.target.value })
+                              }
+                              className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white text-xs"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1 text-xs text-slate-400">
+                            <span>Конец:</span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              value={form.answer_audio_end_sec}
+                              onChange={(e) =>
+                                setForm({ ...form, answer_audio_end_sec: e.target.value })
+                              }
+                              placeholder={form.answer_audio.duration_sec || ''}
+                              className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white text-xs"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleAudioSegmentPreview(
+                                'answer-audio-preview',
+                                form.answer_audio.url,
+                                form.answer_audio_start_sec,
+                                form.answer_audio_end_sec
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 text-xs font-medium flex items-center gap-1 cursor-pointer"
+                          >
+                            {previewKey === 'answer-audio-preview' ? (
+                              <>
+                                <Square className="w-3 h-3 fill-current" /> Стоп
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3 h-3 fill-current" /> Превью
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Кнопки сохранения */}

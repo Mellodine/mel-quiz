@@ -66,7 +66,7 @@ export default function PlayerGamePage() {
     setMsg('');
   }, [state?.room?.current_question_id]);
 
-  // Если в админке нажали «Сбросить игру» (статус вернулся в lobby из активной игры) — очищаем сессию
+  // Если в админке нажали «Сбросить игру» — очищаем сессию
   useEffect(() => {
     const currentStatus = state?.room?.status;
     if (!currentStatus) return;
@@ -282,6 +282,8 @@ export default function PlayerGamePage() {
   const myTeamAnswer = teamAnswers?.find((a) => a.team_id === me.team_id);
   const teamVotes = votes?.filter((v) => v.team_id === me.team_id) || [];
 
+  const hasImageCards = cq?.cards?.some((c) => c.card_type === 'image' && c.media);
+
   return (
     <div className="min-h-screen bg-slate-950 text-white p-4 max-w-md mx-auto flex flex-col">
       {/* Плашка игрока */}
@@ -346,27 +348,43 @@ export default function PlayerGamePage() {
             </div>
           ) : (
             <>
-              <div className="space-y-2.5">
+              <div className={hasImageCards ? 'grid grid-cols-2 gap-2.5' : 'space-y-2.5'}>
                 {cq.cards.map((card, idx) => {
                   const voters = teamVotes.filter((v) => v.card_id === card.id);
                   const isSelected = selectedCardId === card.id;
+                  const isImageCard = card.card_type === 'image' && card.media;
 
                   return (
                     <button
                       key={card.id}
                       onClick={() => handleVote(card.id)}
-                      className={`w-full p-4 rounded-2xl border-2 text-left transition cursor-pointer ${
+                      className={`w-full p-3.5 rounded-2xl border-2 text-left transition cursor-pointer flex flex-col justify-between ${
                         isSelected
                           ? 'bg-indigo-600/25 border-indigo-500'
                           : 'bg-slate-900 border-slate-800'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-sm">
-                          #{idx + 1}. {card.text_content || card.media?.original_name || 'Вариант'}
+                      {isImageCard && (
+                        <div className="w-full aspect-square mb-2.5 rounded-xl overflow-hidden bg-black/50 flex items-center justify-center">
+                          <img
+                            src={card.media.url}
+                            alt=""
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <span className="font-bold text-sm leading-snug">
+                          #{idx + 1}
+                          {card.text_content
+                            ? `. ${card.text_content}`
+                            : !isImageCard
+                            ? `. ${card.media?.original_name || 'Вариант'}`
+                            : ''}
                         </span>
                         {voters.length > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-bold">
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-bold shrink-0">
                             {voters.length} гол.
                           </span>
                         )}
@@ -401,11 +419,15 @@ export default function PlayerGamePage() {
         <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-slate-900/50 border border-slate-800 rounded-3xl">
           <CheckCircle2 className="w-10 h-10 text-emerald-400 mb-2" />
           <h2 className="text-lg font-bold">Смотрите правильный ответ на ТВ!</h2>
-          {myTeamAnswer && (
+          {myTeamAnswer ? (
             <p className={`text-sm font-bold mt-2 ${myTeamAnswer.is_correct ? 'text-emerald-400' : 'text-red-400'}`}>
               {myTeamAnswer.is_correct
                 ? `Верно! +${myTeamAnswer.points_awarded} баллов в копилку команды`
-                : 'В этот раз мимо'}
+                : `В этот раз мимо (${myTeamAnswer.points_awarded} баллов)`}
+            </p>
+          ) : (
+            <p className="text-xs text-slate-400 mt-2">
+              Команда не дала ответ (0 баллов)
             </p>
           )}
         </div>
