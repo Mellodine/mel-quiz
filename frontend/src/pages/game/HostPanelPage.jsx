@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import {
-  Plus, Trash2, Crown, Play, Square, Clock, CheckCircle2,
-  ArrowLeft, Flag, Users, Sparkles
+  Plus, Trash2, Crown, Play, Square, Clock, CheckCircle2, XCircle,
+  ArrowLeft, Flag, Users, Sparkles, MessageSquareText
 } from 'lucide-react';
 import { useRoomPolling } from '../../hooks/useRoomPolling';
 
@@ -52,7 +52,6 @@ export default function HostPanelPage() {
     setTeamName('');
   };
 
-  // Группировка табло на пульте ведущего по категориям (темам)
   const groupedBoardByCategory = useMemo(() => {
     if (!state?.board_questions) return [];
     const map = new Map();
@@ -76,6 +75,7 @@ export default function HostPanelPage() {
   }
 
   const { room, teams, current_question: cq, team_answers: teamAnswers } = state;
+  const isFreeText = cq?.question_type === 'free_text';
 
   return (
     <div className="min-h-screen bg-slate-950 text-white max-w-2xl mx-auto p-4 pb-20">
@@ -227,6 +227,9 @@ export default function HostPanelPage() {
                       >
                         {q.points}
                       </span>
+                      {q.question_type === 'free_text' && (
+                        <MessageSquareText className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                      )}
                       <span className="text-sm font-medium truncate">{q.title}</span>
                     </div>
                     <span className="text-xs px-2 py-0.5 rounded bg-slate-800 shrink-0">
@@ -247,63 +250,165 @@ export default function HostPanelPage() {
         <div className="space-y-5">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-              <span>
-                {cq.category ? `${cq.category} • ` : ''}Номинал: {cq.points}
-              </span>
+              <div className="flex items-center gap-2">
+                <span>
+                  {cq.category ? `${cq.category} • ` : ''}Номинал: {cq.points}
+                </span>
+                {isFreeText && (
+                  <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-semibold">
+                    Свободный ответ
+                  </span>
+                )}
+              </div>
               <span>Таймер: {cq.time_limit_sec} сек</span>
             </div>
             <h2 className="font-bold text-lg">{cq.title}</h2>
+            {isFreeText && cq.answer?.text && (
+              <div className="mt-2 pt-2 border-t border-slate-800 text-xs text-emerald-400">
+                Эталонный ответ: <span className="font-bold">{cq.answer.text}</span>
+              </div>
+            )}
           </div>
 
-          <div className="space-y-2.5">
-            <div className="text-xs font-semibold text-slate-400 uppercase">Карточки вопроса (пуск на ТВ):</div>
-            {cq.cards.map((card, idx) => {
-              const isActive = room.active_card_id === card.id && room.media_command === 'play';
-              return (
-                <div
-                  key={card.id}
-                  className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
-                    card.is_correct
-                      ? 'bg-emerald-950/25 border-emerald-500/40'
-                      : 'bg-slate-900 border-slate-800'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs text-slate-400">
-                      Карточка #{idx + 1} • {card.card_type.toUpperCase()}
-                      {card.is_correct ? ' • (ВЕРНЫЙ)' : ''}
+          {cq.cards?.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="text-xs font-semibold text-slate-400 uppercase">
+                {isFreeText ? 'Материал вопроса (пуск на ТВ):' : 'Карточки вопроса (пуск на ТВ):'}
+              </div>
+              {cq.cards.map((card, idx) => {
+                const isActive = room.active_card_id === card.id && room.media_command === 'play';
+                return (
+                  <div
+                    key={card.id}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                      !isFreeText && card.is_correct
+                        ? 'bg-emerald-950/25 border-emerald-500/40'
+                        : 'bg-slate-900 border-slate-800'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs text-slate-400">
+                        {isFreeText ? 'Медиа' : `Карточка #${idx + 1}`} • {card.card_type.toUpperCase()}
+                        {!isFreeText && card.is_correct ? ' • (ВЕРНЫЙ)' : ''}
+                      </div>
+                      <div className="text-sm font-medium truncate">
+                        {card.text_content || card.media?.original_name || 'Медиа-файл'}
+                      </div>
                     </div>
-                    <div className="text-sm font-medium truncate">
-                      {card.text_content || card.media?.original_name || 'Медиа-карточка'}
-                    </div>
+
+                    {card.card_type !== 'text' && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => hostAction('/play-card', 'POST', { card_id: card.id, command: 'play' })}
+                          className={`p-2.5 rounded-xl text-white cursor-pointer ${
+                            isActive ? 'bg-indigo-500' : 'bg-indigo-600 hover:bg-indigo-500'
+                          }`}
+                          title="Запустить на ТВ"
+                        >
+                          <Play className="w-4 h-4 fill-current" />
+                        </button>
+                        <button
+                          onClick={() => hostAction('/play-card', 'POST', { card_id: card.id, command: 'stop' })}
+                          className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                          title="Стоп"
+                        >
+                          <Square className="w-4 h-4 fill-current" />
+                        </button>
+                      </div>
+                    )}
                   </div>
+                );
+              })}
+            </div>
+          )}
 
-                  {card.card_type !== 'text' && (
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        onClick={() => hostAction('/play-card', 'POST', { card_id: card.id, command: 'play' })}
-                        className={`p-2.5 rounded-xl text-white cursor-pointer ${
-                          isActive ? 'bg-indigo-500' : 'bg-indigo-600 hover:bg-indigo-500'
-                        }`}
-                        title="Запустить на ТВ"
-                      >
-                        <Play className="w-4 h-4 fill-current" />
-                      </button>
-                      <button
-                        onClick={() => hostAction('/play-card', 'POST', { card_id: card.id, command: 'stop' })}
-                        className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                        title="Стоп"
-                      >
-                        <Square className="w-4 h-4 fill-current" />
-                      </button>
+          {/* Блок ответов команд и модерации (для free_text в voting и answer_reveal) */}
+          {isFreeText && (room.status === 'voting' || room.status === 'answer_reveal') && (
+            <div className="bg-slate-900 border border-purple-500/40 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-purple-300 flex items-center gap-1.5">
+                  <MessageSquareText className="w-4 h-4" />
+                  Ответы команд (проверка ведущим)
+                </span>
+                {room.status === 'voting' && (
+                  <span className="text-xs font-mono font-bold text-amber-400">
+                    Таймер: {room.timer_remaining_sec}с
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-2.5">
+                {teams.map((t) => {
+                  const ans = teamAnswers?.find((a) => a.team_id === t.id);
+                  const isReviewed = ans?.is_reviewed === 1;
+                  const isCorrect = ans?.is_correct === 1;
+
+                  return (
+                    <div
+                      key={t.id}
+                      className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-col gap-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 font-bold text-sm">
+                          <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: t.color }} />
+                          <span>{t.name}</span>
+                        </div>
+                        <span className="text-xs font-mono text-slate-400">Счёт: {t.score}</span>
+                      </div>
+
+                      {ans ? (
+                        <>
+                          <div className="text-sm text-white bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 break-words">
+                            «{ans.text_answer}»
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                hostAction('/grade-answer', 'POST', { team_id: t.id, is_correct: true })
+                              }
+                              className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                                isReviewed && isCorrect
+                                  ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-600/20'
+                                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              Верно (+{cq.points})
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                hostAction('/grade-answer', 'POST', { team_id: t.id, is_correct: false })
+                              }
+                              className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                                isReviewed && !isCorrect
+                                  ? 'bg-red-600 border-red-500 text-white shadow-md shadow-red-600/20'
+                                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-red-500/50 hover:text-red-300'
+                              }`}
+                            >
+                              <XCircle className="w-4 h-4" />
+                              Неверно (-{cq.points})
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-xs text-slate-500 italic">
+                          {room.status === 'voting' ? 'Команда ещё вводит ответ...' : 'Не успели ответить (0 баллов)'}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-          {room.status === 'voting' && (
+          {/* Стандартный статус голосования для вопросов с вариантами */}
+          {!isFreeText && room.status === 'voting' && (
             <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-sm font-bold text-amber-400 flex items-center gap-1.5">
@@ -333,7 +438,9 @@ export default function HostPanelPage() {
                 onClick={() => hostAction('/start-voting')}
                 className="w-full py-3.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-base cursor-pointer"
               >
-                Запустить таймер голосования ({cq.time_limit_sec}с)
+                {isFreeText
+                  ? `Открыть ввод ответа (${cq.time_limit_sec}с)`
+                  : `Запустить таймер голосования (${cq.time_limit_sec}с)`}
               </button>
             )}
 

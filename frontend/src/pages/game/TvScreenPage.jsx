@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { Crown, Volume2, VolumeX, Clock, CheckCircle2, Trophy, Sparkles, Users } from 'lucide-react';
+import { Crown, Volume2, VolumeX, Clock, CheckCircle2, XCircle, MinusCircle, Trophy, Sparkles, Users } from 'lucide-react';
 import { useRoomPolling } from '../../hooks/useRoomPolling';
 
 function formatTrackTitle(rawName) {
@@ -125,7 +125,6 @@ export default function TvScreenPage() {
 
   useEffect(() => () => stopTvAudio(), []);
 
-  // Группируем табло по категориям (строки), внутри — сортировка по баллам (100, 200, 300...)
   const groupedBoardByCategory = useMemo(() => {
     if (!state?.board_questions) return [];
     const map = new Map();
@@ -161,6 +160,8 @@ export default function TvScreenPage() {
   const isQuestionStage =
     (room.status === 'presentation' || room.status === 'voting' || room.status === 'answer_reveal') && cq;
 
+  const isFreeText = cq?.question_type === 'free_text';
+
   const customScreenStyle = isQuestionStage
     ? {
         backgroundColor: cq.bg_color || undefined,
@@ -172,7 +173,7 @@ export default function TvScreenPage() {
       }
     : undefined;
 
-  const correctCard = cq?.cards?.find((c) => c.is_correct === 1);
+  const correctCard = !isFreeText ? cq?.cards?.find((c) => c.is_correct === 1) : null;
   const autoRevealTitle =
     cq?.answer?.text ||
     (cq?.answer?.audio?.original_name ? formatTrackTitle(cq.answer.audio.original_name) : '') ||
@@ -311,14 +312,12 @@ export default function TvScreenPage() {
                 key={categoryName}
                 className="grid grid-cols-12 gap-3 items-stretch"
               >
-                {/* Левый блок: Название категории */}
                 <div className="col-span-4 bg-blue-900/90 border-2 border-blue-500/50 rounded-2xl px-6 py-5 flex items-center justify-center text-center shadow-lg">
                   <span className="font-black text-xl md:text-2xl uppercase tracking-wide text-white leading-tight">
                     {categoryName}
                   </span>
                 </div>
 
-                {/* Правая часть: Номиналы вопросов в ряд (100, 200, 300, 400, 500...) */}
                 <div
                   className="col-span-8 grid gap-3"
                   style={{
@@ -362,7 +361,7 @@ export default function TvScreenPage() {
                 </span>
                 <span className="text-sm text-slate-300 uppercase tracking-wider ml-1">
                   {room.status === 'presentation' && 'Слушаем и смотрим вопрос'}
-                  {room.status === 'voting' && 'Обсуждение и голосование команд!'}
+                  {room.status === 'voting' && (isFreeText ? 'Команды вписывают ответы!' : 'Обсуждение и голосование команд!')}
                   {room.status === 'answer_reveal' && 'Правильный ответ'}
                 </span>
               </div>
@@ -379,115 +378,248 @@ export default function TvScreenPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 my-auto">
-            {cq.cards.map((card, idx) => {
-              const isReveal = room.status === 'answer_reveal';
-              const isCorrect = isReveal && card.is_correct === 1;
-              const isActive =
-                (!isReveal && room.active_card_id === card.id && room.media_command === 'play') ||
-                (isCorrect && isPlayingAudio);
+          {/* Если вопрос со свободным ответом — выводим стимульный контент крупно по центру без 4 вариантов */}
+          {isFreeText ? (
+            cq.cards?.length > 0 && (
+              <div className="my-auto flex flex-col items-center justify-center gap-5">
+                {cq.cards.map((card) => {
+                  const isReveal = room.status === 'answer_reveal';
+                  const isActive = !isReveal && room.active_card_id === card.id && room.media_command === 'play';
 
-              const customCardStyle =
-                !isCorrect && !isActive && cq.card_color
-                  ? { backgroundColor: cq.card_color, borderColor: 'rgba(255,255,255,0.12)' }
-                  : undefined;
+                  const customCardStyle =
+                    !isActive && cq.card_color
+                      ? { backgroundColor: cq.card_color, borderColor: 'rgba(255,255,255,0.12)' }
+                      : undefined;
 
-              const canShowAudioTitle = isReveal || Boolean(cq.show_audio_titles);
-              const audioTrackTitle =
-                canShowAudioTitle && card.card_type === 'audio' && !card.text_content && card.media?.original_name
-                  ? formatTrackTitle(card.media.original_name)
-                  : '';
+                  return (
+                    <div
+                      key={card.id}
+                      style={customCardStyle}
+                      className={`w-full max-w-3xl rounded-3xl p-8 border-2 transition flex flex-col items-center justify-center text-center ${
+                        isActive
+                          ? 'bg-indigo-950/80 border-indigo-500 shadow-2xl shadow-indigo-500/20'
+                          : 'bg-slate-900/90 border-slate-800'
+                      }`}
+                    >
+                      {card.card_type === 'image' && card.media && (
+                        <img
+                          src={card.media.url}
+                          alt=""
+                          className="max-h-80 rounded-2xl object-contain mb-4 bg-black"
+                        />
+                      )}
 
-              return (
-                <div
-                  key={card.id}
-                  style={customCardStyle}
-                  className={`rounded-2xl p-5 border-2 transition flex items-center gap-4 ${
-                    isCorrect
-                      ? 'bg-emerald-950/75 border-emerald-500 shadow-lg shadow-emerald-500/20'
-                      : isActive
-                      ? 'bg-indigo-950/75 border-indigo-500 shadow-lg shadow-indigo-500/20'
-                      : 'bg-slate-900/90 border-slate-800'
-                  }`}
-                >
-                  <div className="w-10 h-10 rounded-xl bg-black/30 flex items-center justify-center font-bold text-lg shrink-0">
-                    {idx + 1}
+                      {card.card_type === 'video' && card.media && isActive && (
+                        <video
+                          src={card.media.url}
+                          autoPlay
+                          controls
+                          className="max-h-80 rounded-2xl mb-4 bg-black w-full"
+                        />
+                      )}
+
+                      {card.card_type === 'audio' && (
+                        <div className="flex flex-col items-center gap-3 py-4">
+                          <div
+                            className={`w-20 h-20 rounded-full flex items-center justify-center ${
+                              isActive && isPlayingAudio
+                                ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/40'
+                                : 'bg-slate-800 text-indigo-400'
+                            }`}
+                          >
+                            <Volume2 className={`w-10 h-10 ${isActive && isPlayingAudio ? 'animate-bounce' : ''}`} />
+                          </div>
+                          <span className="text-lg font-bold text-indigo-300">
+                            {isActive && isPlayingAudio ? 'Играет аудиофрагмент...' : 'Аудиозадание'}
+                          </span>
+                        </div>
+                      )}
+
+                      {card.text_content && (
+                        <div className="text-2xl md:text-3xl font-bold text-white break-words">
+                          {card.text_content}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            /* Классическая сетка карточек вариантов ответа */
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 my-auto">
+              {cq.cards.map((card, idx) => {
+                const isReveal = room.status === 'answer_reveal';
+                const isCorrect = isReveal && card.is_correct === 1;
+                const isActive =
+                  (!isReveal && room.active_card_id === card.id && room.media_command === 'play') ||
+                  (isCorrect && isPlayingAudio);
+
+                const customCardStyle =
+                  !isCorrect && !isActive && cq.card_color
+                    ? { backgroundColor: cq.card_color, borderColor: 'rgba(255,255,255,0.12)' }
+                    : undefined;
+
+                const canShowAudioTitle = isReveal || Boolean(cq.show_audio_titles);
+                const audioTrackTitle =
+                  canShowAudioTitle && card.card_type === 'audio' && !card.text_content && card.media?.original_name
+                    ? formatTrackTitle(card.media.original_name)
+                    : '';
+
+                return (
+                  <div
+                    key={card.id}
+                    style={customCardStyle}
+                    className={`rounded-2xl p-5 border-2 transition flex items-center gap-4 ${
+                      isCorrect
+                        ? 'bg-emerald-950/75 border-emerald-500 shadow-lg shadow-emerald-500/20'
+                        : isActive
+                        ? 'bg-indigo-950/75 border-indigo-500 shadow-lg shadow-indigo-500/20'
+                        : 'bg-slate-900/90 border-slate-800'
+                    }`}
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-black/30 flex items-center justify-center font-bold text-lg shrink-0">
+                      {idx + 1}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      {card.card_type === 'image' && card.media && (
+                        <img
+                          src={card.media.url}
+                          alt=""
+                          className="max-h-48 rounded-xl object-contain mb-2 bg-black"
+                        />
+                      )}
+
+                      {card.card_type === 'video' && card.media && isActive && (
+                        <video
+                          src={card.media.url}
+                          autoPlay
+                          controls
+                          className="max-h-56 rounded-xl mb-2 bg-black w-full"
+                        />
+                      )}
+
+                      {card.card_type === 'audio' && (
+                        <div
+                          className={`flex items-center gap-2 text-sm font-medium mb-1 ${
+                            isCorrect ? 'text-emerald-300' : 'text-indigo-300'
+                          }`}
+                        >
+                          <Volume2 className={`w-5 h-5 ${isActive && isPlayingAudio ? 'animate-bounce' : ''}`} />
+                          <span>{isActive && isPlayingAudio ? 'Играет аудиофрагмент...' : 'Аудиофрагмент'}</span>
+                        </div>
+                      )}
+
+                      {(card.text_content || audioTrackTitle) && (
+                        <div className="text-xl font-semibold text-white break-words">
+                          {card.text_content || audioTrackTitle}
+                        </div>
+                      )}
+                    </div>
+
+                    {isCorrect && <CheckCircle2 className="w-8 h-8 text-emerald-400 shrink-0" />}
                   </div>
+                );
+              })}
+            </div>
+          )}
 
-                  <div className="flex-1 min-w-0">
-                    {card.card_type === 'image' && card.media && (
-                      <img
-                        src={card.media.url}
-                        alt=""
-                        className="max-h-48 rounded-xl object-contain mb-2 bg-black"
-                      />
-                    )}
-
-                    {card.card_type === 'video' && card.media && isActive && (
-                      <video
-                        src={card.media.url}
-                        autoPlay
-                        controls
-                        className="max-h-56 rounded-xl mb-2 bg-black w-full"
-                      />
-                    )}
-
-                    {card.card_type === 'audio' && (
-                      <div
-                        className={`flex items-center gap-2 text-sm font-medium mb-1 ${
-                          isCorrect ? 'text-emerald-300' : 'text-indigo-300'
-                        }`}
-                      >
-                        <Volume2 className={`w-5 h-5 ${isActive && isPlayingAudio ? 'animate-bounce' : ''}`} />
-                        <span>{isActive && isPlayingAudio ? 'Играет аудиофрагмент...' : 'Аудиофрагмент'}</span>
-                      </div>
-                    )}
-
-                    {(card.text_content || audioTrackTitle) && (
-                      <div className="text-xl font-semibold text-white break-words">
-                        {card.text_content || audioTrackTitle}
-                      </div>
-                    )}
-                  </div>
-
-                  {isCorrect && <CheckCircle2 className="w-8 h-8 text-emerald-400 shrink-0" />}
-                </div>
-              );
-            })}
-          </div>
-
+          {/* Блок правильного ответа (Фаза 3) + сводка по командам */}
           {room.status === 'answer_reveal' && cq.answer && (
-            <div className="mt-6 bg-emerald-950/80 backdrop-blur-md border-2 border-emerald-500/60 rounded-3xl p-6 flex flex-wrap items-center gap-6 shadow-2xl">
-              {cq.answer.type === 'image' && cq.answer.media && (
-                <img
-                  src={cq.answer.media.url}
-                  alt=""
-                  className="max-h-44 rounded-2xl object-contain bg-black/40 border border-emerald-500/30"
-                />
-              )}
+            <div className="mt-6 space-y-4">
+              <div className="bg-emerald-950/80 backdrop-blur-md border-2 border-emerald-500/60 rounded-3xl p-6 flex flex-wrap items-center gap-6 shadow-2xl">
+                {cq.answer.type === 'image' && cq.answer.media && (
+                  <img
+                    src={cq.answer.media.url}
+                    alt=""
+                    className="max-h-44 rounded-2xl object-contain bg-black/40 border border-emerald-500/30"
+                  />
+                )}
 
-              {cq.answer.type === 'video' && cq.answer.media && (
-                <video
-                  src={cq.answer.media.url}
-                  autoPlay
-                  controls
-                  className="max-h-44 rounded-2xl bg-black border border-emerald-500/30"
-                />
-              )}
+                {cq.answer.type === 'video' && cq.answer.media && (
+                  <video
+                    src={cq.answer.media.url}
+                    autoPlay
+                    controls
+                    className="max-h-44 rounded-2xl bg-black border border-emerald-500/30"
+                  />
+                )}
 
-              <div className="flex-1 min-w-[240px]">
-                <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-emerald-300 font-bold mb-1.5">
-                  <span>Разбор ответа</span>
-                  {isPlayingAudio && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200">
-                      <Volume2 className="w-3.5 h-3.5 animate-bounce" /> Звук
-                    </span>
-                  )}
-                </div>
-                <div className="text-2xl font-extrabold text-white leading-snug">
-                  {autoRevealTitle}
+                <div className="flex-1 min-w-[240px]">
+                  <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-emerald-300 font-bold mb-1.5">
+                    <span>Правильный ответ</span>
+                    {isPlayingAudio && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200">
+                        <Volume2 className="w-3.5 h-3.5 animate-bounce" /> Звук
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-2xl font-extrabold text-white leading-snug">
+                    {autoRevealTitle}
+                  </div>
                 </div>
               </div>
+
+              {/* Сводка результатов по командам (особенно актуально для свободного ответа) */}
+              {isFreeText && teams.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {teams.map((t) => {
+                    const ans = teamAnswers?.find((a) => a.team_id === t.id);
+                    const isReviewed = ans?.is_reviewed === 1;
+                    const isCorrect = ans?.is_correct === 1;
+
+                    return (
+                      <div
+                        key={t.id}
+                        className={`rounded-2xl p-4 border-2 flex items-center justify-between gap-3 ${
+                          !ans
+                            ? 'bg-slate-900/80 border-slate-800 text-slate-400'
+                            : !isReviewed
+                            ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                            : isCorrect
+                            ? 'bg-emerald-950/60 border-emerald-500/60 text-white'
+                            : 'bg-red-950/60 border-red-500/60 text-white'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 font-bold text-sm">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: t.color || '#6366F1' }}
+                            />
+                            <span className="truncate">{t.name}</span>
+                          </div>
+                          <div className="text-xs opacity-80 truncate mt-1">
+                            {ans ? `«${ans.text_answer}»` : 'Не успели ответить'}
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 font-mono font-black text-lg flex items-center gap-1.5">
+                          {!ans ? (
+                            <>
+                              <MinusCircle className="w-5 h-5 text-slate-500" />
+                              <span className="text-slate-400">0</span>
+                            </>
+                          ) : !isReviewed ? (
+                            <span className="text-xs font-sans font-semibold text-amber-300">Проверка...</span>
+                          ) : isCorrect ? (
+                            <>
+                              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                              <span className="text-emerald-400">+{ans.points_awarded}</span>
+                            </>
+                          ) : (
+                            <>
+                              <XCircle className="w-5 h-5 text-red-400" />
+                              <span className="text-red-400">{ans.points_awarded}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>

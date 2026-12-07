@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, Plus, Pencil, Trash2, Clock, CheckCircle2, Music, Video,
-  Image as ImageIcon, FileText, Play, Square, FolderOpen, X, Save, Globe, FileEdit, Palette, RotateCcw, Layers
+  Image as ImageIcon, FileText, Play, Square, FolderOpen, X, Save, Globe, FileEdit, Palette, RotateCcw, Layers, MessageSquareText, ListChecks
 } from 'lucide-react';
 import { apiRequest } from '../../api/client';
 import MediaBrowser from '../../components/MediaBrowser';
@@ -29,6 +29,7 @@ const EMPTY_CARD = () => ({
 const EMPTY_FORM = (presetCategory = '', presetPoints = 100) => ({
   id: null,
   title: '',
+  question_type: 'choice',
   category: presetCategory,
   points: presetPoints,
   time_limit_sec: 30,
@@ -132,7 +133,6 @@ export default function ProjectEditorPage() {
     }, 100);
   };
 
-  // Группируем вопросы по категориям (строки табло «Своей игры»), внутри сортируем по номиналу (100, 200, 300...)
   const groupedByCategory = useMemo(() => {
     const map = new Map();
     questions.forEach((q) => {
@@ -196,6 +196,7 @@ export default function ProjectEditorPage() {
     setForm({
       id: q.id,
       title: q.title,
+      question_type: q.question_type || 'choice',
       category: q.category || 'Общая тема',
       points: q.points,
       time_limit_sec: q.time_limit_sec,
@@ -230,6 +231,18 @@ export default function ProjectEditorPage() {
     setModalOpen(true);
   };
 
+  const handleQuestionTypeChange = (nextType) => {
+    setForm((prev) => {
+      let nextCards = prev.cards;
+      if (nextType === 'free_text' && prev.cards.length > 1) {
+        // Оставляем первую карточку как стимульный материал (если остальные пустые)
+        const nonEmpty = prev.cards.filter((c) => c.text_content.trim() !== '' || c.media_id);
+        nextCards = nonEmpty.length > 0 ? nonEmpty : [EMPTY_CARD()];
+      }
+      return { ...prev, question_type: nextType, cards: nextCards };
+    });
+  };
+
   const updateCard = (index, patch) => {
     setForm((prev) => {
       const nextCards = prev.cards.map((c, i) => (i === index ? { ...c, ...patch } : c));
@@ -245,7 +258,7 @@ export default function ProjectEditorPage() {
   };
 
   const removeCard = (index) => {
-    if (form.cards.length <= 1) return;
+    if (form.cards.length <= 1 && form.question_type === 'choice') return;
     setForm((prev) => ({
       ...prev,
       cards: prev.cards.filter((_, i) => i !== index),
@@ -299,6 +312,7 @@ export default function ProjectEditorPage() {
     try {
       const payload = {
         title: form.title,
+        question_type: form.question_type,
         category: form.category.trim() || 'Общая тема',
         points: Number(form.points) || 100,
         time_limit_sec: Number(form.time_limit_sec) || 30,
@@ -321,7 +335,7 @@ export default function ProjectEditorPage() {
           media_id: c.card_type === 'text' ? null : c.media_id,
           start_sec: c.start_sec === '' ? 0 : Number(c.start_sec),
           end_sec: c.end_sec === '' ? null : Number(c.end_sec),
-          is_correct: c.is_correct ? 1 : 0,
+          is_correct: form.question_type === 'choice' && c.is_correct ? 1 : 0,
         })),
       };
 
@@ -363,6 +377,8 @@ export default function ProjectEditorPage() {
   if (!project) {
     return <div className="text-red-400">Проект не найден</div>;
   }
+
+  const isFreeText = form.question_type === 'free_text';
 
   return (
     <div className="max-w-6xl mx-auto pb-16">
@@ -446,7 +462,7 @@ export default function ProjectEditorPage() {
         </div>
       )}
 
-      {/* Сетка вопросов по категориям (строки табло «Своей игры») */}
+      {/* Сетка вопросов по категориям */}
       {groupedByCategory.length === 0 ? (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center">
           <p className="text-slate-300 font-medium mb-1">В этом квизе пока нет вопросов</p>
@@ -495,9 +511,17 @@ export default function ProjectEditorPage() {
                     >
                       <div>
                         <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-                          <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 font-bold">
-                            {q.points}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 font-bold">
+                              {q.points}
+                            </span>
+                            {q.question_type === 'free_text' && (
+                              <span className="px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 font-semibold flex items-center gap-1">
+                                <MessageSquareText className="w-3 h-3" />
+                                Текст
+                              </span>
+                            )}
+                          </div>
                           <div className="flex items-center gap-2">
                             {q.bg_color && (
                               <span
@@ -527,7 +551,7 @@ export default function ProjectEditorPage() {
                             <span
                               key={c.id || idx}
                               className={`text-[11px] px-2 py-0.5 rounded-md flex items-center gap-1 border ${
-                                c.is_correct
+                                q.question_type !== 'free_text' && c.is_correct
                                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                                   : 'bg-slate-900 border-slate-800 text-slate-400'
                               }`}
@@ -537,7 +561,7 @@ export default function ProjectEditorPage() {
                               {c.card_type === 'image' && <ImageIcon className="w-3 h-3" />}
                               {c.card_type === 'text' && <FileText className="w-3 h-3" />}
                               <span className="truncate max-w-[110px]">
-                                {c.text_content || c.media?.original_name || `Карточка #${idx + 1}`}
+                                {c.text_content || c.media?.original_name || `Медиа #${idx + 1}`}
                               </span>
                             </span>
                           ))}
@@ -597,7 +621,51 @@ export default function ProjectEditorPage() {
                 </div>
               )}
 
-              {/* 1. Основные параметры вопроса: Категория, Заголовок, Номинал, Таймер */}
+              {/* Переключатель формата вопроса */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
+                <label className="block text-xs font-medium text-slate-400 mb-2">
+                  Формат ответа игроков
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleQuestionTypeChange('choice')}
+                    className={`p-3 rounded-xl border text-left transition flex items-start gap-3 cursor-pointer ${
+                      !isFreeText
+                        ? 'bg-indigo-600/20 border-indigo-500 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <ListChecks className="w-5 h-5 text-indigo-400 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-xs font-bold">Выбор из вариантов</div>
+                      <div className="text-[11px] opacity-75 mt-0.5">
+                        На ТВ выводятся карточки вариантов, игроки выбирают одну из них
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleQuestionTypeChange('free_text')}
+                    className={`p-3 rounded-xl border text-left transition flex items-start gap-3 cursor-pointer ${
+                      isFreeText
+                        ? 'bg-purple-600/20 border-purple-500 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <MessageSquareText className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-xs font-bold">Свободный ответ (ввод текста)</div>
+                      <div className="text-[11px] opacity-75 mt-0.5">
+                        Без вариантов на экране: команды пишут ответ вручную, ведущий проверяет
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* 1. Основные параметры вопроса */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                 <div className="md:col-span-4">
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">
@@ -609,7 +677,7 @@ export default function ProjectEditorPage() {
                     list="existing-categories"
                     value={form.category}
                     onChange={(e) => setForm({ ...form, category: e.target.value })}
-                    placeholder="Например: Сны, Музыка, Кино"
+                    placeholder="Например: Угадай мелодию"
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
                   />
                   <datalist id="existing-categories">
@@ -628,7 +696,7 @@ export default function ProjectEditorPage() {
                     required
                     value={form.title}
                     onChange={(e) => setForm({ ...form, title: e.target.value })}
-                    placeholder="Например: Угадайте трек"
+                    placeholder={isFreeText ? 'Например: Угадай мелодию' : 'Например: Угадайте трек'}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
                   />
                 </div>
@@ -728,7 +796,7 @@ export default function ProjectEditorPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1">Цвет карточек вариантов</label>
+                    <label className="block text-xs text-slate-400 mb-1">Цвет карточек / блока</label>
                     <div className="flex items-center gap-2">
                       <input
                         type="color"
@@ -796,31 +864,37 @@ export default function ProjectEditorPage() {
                 </div>
               </div>
 
-              {/* 3. Карточки внутри вопроса */}
+              {/* 3. Карточки внутри вопроса / Материал вопроса */}
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <div>
-                    <h3 className="text-sm font-bold text-white">Карточки вопроса / варианты ответа</h3>
+                    <h3 className="text-sm font-bold text-white">
+                      {isFreeText ? 'Материал вопроса (аудио, картинка, видео или текст)' : 'Карточки вопроса / варианты ответа'}
+                    </h3>
                     <p className="text-xs text-slate-400">
-                      Ведущий запускает их по очереди на ТВ, а игроки голосуют за нужную карточку
+                      {isFreeText
+                        ? 'Этот контент покажется на экране ТВ (ведущий запускает аудио/видео с пульта), а игроки впишут ответ текстом'
+                        : 'Ведущий запускает их по очереди на ТВ, а игроки голосуют за нужную карточку'}
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
-                    <label className="flex items-center gap-2 text-xs text-slate-300 bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-xl cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(form.show_audio_titles)}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            show_audio_titles: e.target.checked ? 1 : 0,
-                          }))
-                        }
-                        className="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <span>Показывать названия треков до ответа</span>
-                    </label>
+                    {!isFreeText && (
+                      <label className="flex items-center gap-2 text-xs text-slate-300 bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-xl cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(form.show_audio_titles)}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              show_audio_titles: e.target.checked ? 1 : 0,
+                            }))
+                          }
+                          className="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>Показывать названия треков до ответа</span>
+                      </label>
+                    )}
 
                     <button
                       type="button"
@@ -828,7 +902,7 @@ export default function ProjectEditorPage() {
                       className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-400 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Добавить карточку
+                      {isFreeText ? 'Добавить медиа / текст' : 'Добавить карточку'}
                     </button>
                   </div>
                 </div>
@@ -840,7 +914,7 @@ export default function ProjectEditorPage() {
                       <div
                         key={idx}
                         className={`p-4 rounded-xl border transition ${
-                          card.is_correct
+                          !isFreeText && card.is_correct
                             ? 'bg-emerald-950/20 border-emerald-500/40'
                             : 'bg-slate-950 border-slate-800'
                         }`}
@@ -866,26 +940,28 @@ export default function ProjectEditorPage() {
                               <option value="image">Картинка / GIF</option>
                             </select>
 
-                            <button
-                              type="button"
-                              onClick={() => updateCard(idx, { is_correct: card.is_correct ? 0 : 1 })}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1 transition cursor-pointer ${
-                                card.is_correct
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-slate-900 border border-slate-700 text-slate-400 hover:text-white'
-                              }`}
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              {card.is_correct ? 'Правильный вариант' : 'Отметить верным'}
-                            </button>
+                            {!isFreeText && (
+                              <button
+                                type="button"
+                                onClick={() => updateCard(idx, { is_correct: card.is_correct ? 0 : 1 })}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1 transition cursor-pointer ${
+                                  card.is_correct
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-slate-900 border border-slate-700 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                {card.is_correct ? 'Правильный вариант' : 'Отметить верным'}
+                              </button>
+                            )}
                           </div>
 
-                          {form.cards.length > 1 && (
+                          {(form.cards.length > 1 || isFreeText) && form.cards.length > 0 && (
                             <button
                               type="button"
                               onClick={() => removeCard(idx)}
                               className="text-slate-500 hover:text-red-400 cursor-pointer"
-                              title="Удалить карточку"
+                              title="Удалить блок"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -900,7 +976,7 @@ export default function ProjectEditorPage() {
                               onChange={(e) => updateCard(idx, { text_content: e.target.value })}
                               placeholder={
                                 card.card_type === 'text'
-                                  ? 'Текст карточки / варианта ответа...'
+                                  ? (isFreeText ? 'Текст задания / подсказка на экране...' : 'Текст карточки / варианта ответа...')
                                   : 'Подпись к медиа (необязательно)...'
                               }
                               className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
@@ -1008,17 +1084,20 @@ export default function ProjectEditorPage() {
                     Блок правильного ответа (показывается на ТВ в Фазе 3)
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Можно одновременно задать текст, GIF-анимацию/картинку/видео и музыку или звуковую отбивку
+                    Можно одновременно задать текст правильного ответа, GIF/картинку/видео и музыку
                   </p>
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Текст ответа / пояснение</label>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Правильный ответ / пояснение {isFreeText && '*'}
+                  </label>
                   <input
                     type="text"
+                    required={isFreeText}
                     value={form.answer_text}
                     onChange={(e) => setForm({ ...form, answer_text: e.target.value })}
-                    placeholder="Например: Правильный ответ — Зелёный! (или название трека)"
+                    placeholder="Например: Земфира — Пальто"
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
                   />
                 </div>
