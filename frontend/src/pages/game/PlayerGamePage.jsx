@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Crown, CheckCircle2, Lock, Sparkles, Send } from 'lucide-react';
 import { useRoomPolling } from '../../hooks/useRoomPolling';
@@ -7,7 +7,7 @@ export default function PlayerGamePage() {
   const { roomCode } = useParams();
   const storageKey = `mel_quiz_player_${roomCode?.toUpperCase()}`;
 
-  const [playerToken, setPlayerToken] = useState(() => localStorage.getItem(storageKey) || '');
+  const [playerToken, setPlayerToken] = useState(() => sessionStorage.getItem(storageKey) || '');
   const [me, setMe] = useState(null);
   const [avatars, setAvatars] = useState([]);
 
@@ -20,12 +20,14 @@ export default function PlayerGamePage() {
   const [msg, setMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const prevStatusRef = useRef(null);
+
   const { state, error, loading, forceRefresh } = useRoomPolling(roomCode, {
     role: 'player',
     playerToken,
   });
 
-  // Загружаем галерею аватаров и проверяем сессию игрока
+  // Загружаем галерею аватаров
   useEffect(() => {
     fetch('/api/avatars')
       .then((r) => r.json())
@@ -36,18 +38,27 @@ export default function PlayerGamePage() {
         }
       })
       .catch(() => {});
+  }, []);
 
-    if (playerToken) {
-      fetch(`/api/rooms/${roomCode}/me`, {
-        headers: { 'X-Player-Token': playerToken },
+  // Проверяем сессию игрока при загрузке или смене токена
+  useEffect(() => {
+    if (!playerToken) return;
+
+    fetch(`/api/rooms/${roomCode}/me`, {
+      headers: { 'X-Player-Token': playerToken },
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.player) {
+          setMe(d.player);
+        } else {
+          sessionStorage.removeItem(storageKey);
+          setPlayerToken('');
+          setMe(null);
+        }
       })
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.player) setMe(d.player);
-        })
-        .catch(() => {});
-    }
-  }, [roomCode, playerToken]);
+      .catch(() => {});
+  }, [roomCode, playerToken, storageKey]);
 
   // Сбрасываем локально выбранную карточку при смене вопроса
   useEffect(() => {
@@ -55,18 +66,23 @@ export default function PlayerGamePage() {
     setMsg('');
   }, [state?.room?.current_question_id]);
 
-  // Если в админке нажали «Сбросить игру» — очищаем локальную сессию игрока
+  // Если в админке нажали «Сбросить игру» (статус вернулся в lobby из активной игры) — очищаем сессию
   useEffect(() => {
-    if (state?.room?.status === 'lobby' && me && state?.teams) {
-      const stillInRoom = state.teams.some((t) =>
+    const currentStatus = state?.room?.status;
+    if (!currentStatus) return;
+
+    if (prevStatusRef.current && prevStatusRef.current !== 'lobby' && currentStatus === 'lobby' && me) {
+      const stillInRoom = state.teams?.some((t) =>
         t.players?.some((p) => p.id === me.id)
       );
       if (!stillInRoom) {
-        localStorage.removeItem(storageKey);
+        sessionStorage.removeItem(storageKey);
         setPlayerToken('');
         setMe(null);
       }
     }
+
+    prevStatusRef.current = currentStatus;
   }, [state, me, storageKey]);
 
   const handleJoin = async (e) => {
@@ -76,6 +92,7 @@ export default function PlayerGamePage() {
     setMsg('');
 
     try {
+      const currentToken = sessionStorage.getItem(storageKey) || playerToken;
       const res = await fetch(`/api/rooms/${roomCode}/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -83,14 +100,15 @@ export default function PlayerGamePage() {
           name: name.trim(),
           team_id: Number(teamId),
           avatar_id: avatarId,
-          session_token: playerToken,
+          session_token: currentToken,
         }),
       });
       const data = await res.json();
       if (!res.ok || data.success === false) {
         throw new Error(data.message || 'Ошибка входа');
       }
-      localStorage.setItem(storageKey, data.session_token);
+
+      sessionStorage.setItem(storageKey, data.session_token);
       setPlayerToken(data.session_token);
       setMe({ id: data.player_id, team_id: Number(teamId), name: name.trim() });
       await forceRefresh();
@@ -102,18 +120,25 @@ export default function PlayerGamePage() {
   };
 
   const handleVote = async (cardId) => {
-    if (room?.timer_remaining_sec === 0) return;
+    if (state?.room?.timer_remaining_sec === 0) return;
     setSelectedCardId(cardId);
     setMsg('');
+
+    const activeToken = sessionStorage.getItem(storageKey) || playerToken;
+
     try {
-      const res = await fetch(`/api/rooms/${roomCode}/vote`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Player-Token': playerToken,
-        },
-        body: JSON.stringify({ card_id: cardId, session_token: playerToken }),
-      });
+      const res = await fetch(
+        `/api/rooms/${roomCode}/vote?session_token=${encodeURIComponent(activeToken)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Player-Token': activeToken,
+          },
+          body: JSON.stringify({ card_id: cardId, session_token: activeToken }),
+        }
+      );
+
       const data = await res.json();
       if (!res.ok || data.success === false) {
         setMsg(data.message || 'Не удалось сохранить голос');
@@ -129,15 +154,22 @@ export default function PlayerGamePage() {
     if (!selectedCardId || submitting) return;
     setSubmitting(true);
     setMsg('');
+
+    const activeToken = sessionStorage.getItem(storageKey) || playerToken;
+
     try {
-      const res = await fetch(`/api/rooms/${roomCode}/submit-answer`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Player-Token': playerToken,
-        },
-        body: JSON.stringify({ card_id: selectedCardId, session_token: playerToken }),
-      });
+      const res = await fetch(
+        `/api/rooms/${roomCode}/submit-answer?session_token=${encodeURIComponent(activeToken)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Player-Token': activeToken,
+          },
+          body: JSON.stringify({ card_id: selectedCardId, session_token: activeToken }),
+        }
+      );
+
       const data = await res.json();
       if (!res.ok || data.success === false) {
         throw new Error(data.message || 'Ошибка отправки ответа');

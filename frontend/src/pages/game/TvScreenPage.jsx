@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { Crown, Volume2, Clock, CheckCircle2, Trophy, Sparkles, Users } from 'lucide-react';
+import { Crown, Volume2, VolumeX, Clock, CheckCircle2, Trophy, Sparkles, Users } from 'lucide-react';
 import { useRoomPolling } from '../../hooks/useRoomPolling';
 
 export default function TvScreenPage() {
@@ -13,6 +13,7 @@ export default function TvScreenPage() {
   const lastCmdTsRef = useRef(0);
   const segmentTimerRef = useRef(null);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
 
   const playUrl = `${window.location.origin}/play/${roomCode?.toUpperCase()}`;
 
@@ -23,6 +24,22 @@ export default function TvScreenPage() {
     }
     audioRef.current.pause();
     setIsPlayingAudio(false);
+  };
+
+  // Ручная разблокировка звука по клику на экран ТВ
+  const unlockAudio = () => {
+    const audio = audioRef.current;
+    audio
+      .play()
+      .then(() => {
+        setAudioBlocked(false);
+        if (!isPlayingAudio) {
+          audio.pause();
+        }
+      })
+      .catch(() => {
+        setAudioBlocked(false);
+      });
   };
 
   // Реагируем на команды воспроизведения от пульта ведущего
@@ -68,7 +85,16 @@ export default function TvScreenPage() {
           const audio = audioRef.current;
           audio.src = targetMedia.url;
           audio.currentTime = startSec;
-          audio.play().then(() => setIsPlayingAudio(true)).catch(() => {});
+          audio
+            .play()
+            .then(() => {
+              setIsPlayingAudio(true);
+              setAudioBlocked(false);
+            })
+            .catch(() => {
+              setIsPlayingAudio(false);
+              setAudioBlocked(true);
+            });
 
           segmentTimerRef.current = setInterval(() => {
             if (audio.ended || (endSec !== null && endSec > startSec && audio.currentTime >= endSec)) {
@@ -112,7 +138,21 @@ export default function TvScreenPage() {
   const { room, teams, current_question: cq, team_answers: teamAnswers, leaderboard } = state;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex flex-col select-none overflow-hidden">
+    <div
+      onClick={audioBlocked ? unlockAudio : undefined}
+      className="min-h-screen bg-slate-950 text-white flex flex-col select-none overflow-hidden relative"
+    >
+      {/* Баннер разблокировки звука, если браузер заблокировал Autoplay */}
+      {audioBlocked && (
+        <button
+          onClick={unlockAudio}
+          className="fixed bottom-6 right-6 z-50 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold px-5 py-3.5 rounded-2xl shadow-2xl flex items-center gap-3 animate-bounce cursor-pointer"
+        >
+          <VolumeX className="w-6 h-6" />
+          <span>Нажмите здесь, чтобы включить звук на экране ТВ</span>
+        </button>
+      )}
+
       {/* Верхняя панель со счётом команд (всегда видна кроме лобби) */}
       {room.status !== 'lobby' && (
         <header className="px-8 py-4 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-6">
