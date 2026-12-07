@@ -384,7 +384,7 @@ export default function TvScreenPage() {
               const isReveal = room.status === 'answer_reveal';
               const isCorrect = isReveal && card.is_correct === 1;
               const isActive =
-                (room.active_card_id === card.id && room.media_command === 'play') ||
+                (!isReveal && room.active_card_id === card.id && room.media_command === 'play') ||
                 (isCorrect && isPlayingAudio);
 
               const customCardStyle =
@@ -392,8 +392,9 @@ export default function TvScreenPage() {
                   ? { backgroundColor: cq.card_color, borderColor: 'rgba(255,255,255,0.12)' }
                   : undefined;
 
-              const revealedAudioTitle =
-                isReveal && card.card_type === 'audio' && !card.text_content && card.media?.original_name
+              const canShowAudioTitle = isReveal || Boolean(cq.show_audio_titles);
+              const audioTrackTitle =
+                canShowAudioTitle && card.card_type === 'audio' && !card.text_content && card.media?.original_name
                   ? formatTrackTitle(card.media.original_name)
                   : '';
 
@@ -442,9 +443,9 @@ export default function TvScreenPage() {
                       </div>
                     )}
 
-                    {(card.text_content || revealedAudioTitle) && (
+                    {(card.text_content || audioTrackTitle) && (
                       <div className="text-xl font-semibold text-white break-words">
-                        {card.text_content || revealedAudioTitle}
+                        {card.text_content || audioTrackTitle}
                       </div>
                     )}
                   </div>

@@ -3,6 +3,11 @@ import { useParams } from 'react-router-dom';
 import { Crown, CheckCircle2, Lock, Sparkles, Send } from 'lucide-react';
 import { useRoomPolling } from '../../hooks/useRoomPolling';
 
+function formatTrackTitle(rawName) {
+  if (!rawName) return '';
+  return rawName.replace(/\.(mp3|wav|ogg|m4a|flac|aac)$/i, '');
+}
+
 export default function PlayerGamePage() {
   const { roomCode } = useParams();
   const storageKey = `mel_quiz_player_${roomCode?.toUpperCase()}`;
@@ -354,6 +359,16 @@ export default function PlayerGamePage() {
                   const isSelected = selectedCardId === card.id;
                   const isImageCard = card.card_type === 'image' && card.media;
 
+                  let cardLabel = `#${idx + 1}`;
+                  if (card.text_content) {
+                    cardLabel = `#${idx + 1}. ${card.text_content}`;
+                  } else if (!isImageCard) {
+                    const mediaTitle = card.card_type === 'audio'
+                      ? formatTrackTitle(card.media?.original_name)
+                      : card.media?.original_name;
+                    cardLabel = `#${idx + 1}. ${mediaTitle || 'Вариант'}`;
+                  }
+
                   return (
                     <button
                       key={card.id}
@@ -375,14 +390,7 @@ export default function PlayerGamePage() {
                       )}
 
                       <div className="flex items-center justify-between gap-2 w-full">
-                        <span className="font-bold text-sm leading-snug">
-                          #{idx + 1}
-                          {card.text_content
-                            ? `. ${card.text_content}`
-                            : !isImageCard
-                            ? `. ${card.media?.original_name || 'Вариант'}`
-                            : ''}
-                        </span>
+                        <span className="font-bold text-sm leading-snug">{cardLabel}</span>
                         {voters.length > 0 && (
                           <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-bold shrink-0">
                             {voters.length} гол.

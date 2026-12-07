@@ -37,6 +37,7 @@ const EMPTY_FORM = (presetCategory = '', presetPoints = 100) => ({
   bg_image_id: null,
   bg_image: null,
   card_color: '',
+  show_audio_titles: 0,
   answer_type: 'text',
   answer_text: '',
   answer_media_id: null,
@@ -203,6 +204,7 @@ export default function ProjectEditorPage() {
       bg_image_id: q.bg_image_id || null,
       bg_image: q.bg_image || null,
       card_color: q.card_color || '',
+      show_audio_titles: q.show_audio_titles ? 1 : 0,
       answer_type: q.answer_type || 'text',
       answer_text: q.answer_text || '',
       answer_media_id: q.answer_media_id || null,
@@ -304,6 +306,7 @@ export default function ProjectEditorPage() {
         bg_color: form.bg_color || null,
         bg_image_id: form.bg_image_id || null,
         card_color: form.card_color || null,
+        show_audio_titles: form.show_audio_titles ? 1 : 0,
         answer_type: form.answer_media_id ? form.answer_type : 'text',
         answer_text: form.answer_text,
         answer_media_id: form.answer_media_id || null,
@@ -795,21 +798,39 @@ export default function ProjectEditorPage() {
 
               {/* 3. Карточки внутри вопроса */}
               <div>
-                <div className="flex items-center justify-between mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <div>
                     <h3 className="text-sm font-bold text-white">Карточки вопроса / варианты ответа</h3>
                     <p className="text-xs text-slate-400">
                       Ведущий запускает их по очереди на ТВ, а игроки голосуют за нужную карточку
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={addCard}
-                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-400 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Добавить карточку
-                  </button>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-2 text-xs text-slate-300 bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-xl cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(form.show_audio_titles)}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            show_audio_titles: e.target.checked ? 1 : 0,
+                          }))
+                        }
+                        className="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>Показывать названия треков до ответа</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={addCard}
+                      className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-400 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Добавить карточку
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-3">
