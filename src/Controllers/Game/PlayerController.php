@@ -107,7 +107,7 @@ final class PlayerController
             Response::error('Комната не найдена', 404);
         }
 
-        $token = $request->header('X-Player-Token') ?? (string) $request->input('session_token', '');
+        $token = $this->extractPlayerToken($request);
         if ($token === '') {
             Response::json(['success' => true, 'player' => null]);
         }
@@ -138,7 +138,7 @@ final class PlayerController
     }
 
     /**
-     * Голос-подсказка игрока внутри команды в Фазе 2
+     * Голос-подсказка игрока внутри команды в Фазе 2 (карточка или текстовая версия)
      */
     public function vote(Request $request, string $code): void
     {
@@ -152,7 +152,11 @@ final class PlayerController
             Response::error('Голосование сейчас закрыто', 422);
         }
 
-        $token = $request->header('X-Player-Token') ?? (string) $request->input('session_token', '');
+        $token = $this->extractPlayerToken($request);
+        if ($token === '') {
+            Response::error('Игрок не авторизован в комнате', 401);
+        }
+
         $pStmt = $pdo->prepare('SELECT id, team_id FROM room_players WHERE room_id = :rid AND session_token = :tok LIMIT 1');
         $pStmt->execute(['rid' => (int) $room['id'], 'tok' => $token]);
         $player = $pStmt->fetch();
@@ -161,19 +165,37 @@ final class PlayerController
             Response::error('Игрок не авторизован в комнате', 401);
         }
 
-        $cardId = (int) $request->input('card_id', 0);
         $qId = (int) $room['current_question_id'];
+        $qStmt = $pdo->prepare('SELECT question_type FROM questions WHERE id = :qid LIMIT 1');
+        $qStmt->execute(['qid' => $qId]);
+        $qType = (string) ($qStmt->fetchColumn() ?: 'choice');
+
+        $cardId = null;
+        $textAnswer = null;
+
+        if ($qType === 'free_text') {
+            $textAnswer = mb_substr(trim((string) $request->input('text_answer', '')), 0, 500);
+            if ($textAnswer === '') {
+                Response::error('Введите текст подсказки', 422);
+            }
+        } else {
+            $cardId = (int) $request->input('card_id', 0);
+            if ($cardId <= 0) {
+                Response::error('Выберите вариант ответа', 422);
+            }
+        }
 
         $ins = $pdo->prepare(
-            'INSERT INTO player_votes (room_id, question_id, player_id, card_id)
-             VALUES (:rid, :qid, :pid, :cid)
-             ON DUPLICATE KEY UPDATE card_id = VALUES(card_id)'
+            'INSERT INTO player_votes (room_id, question_id, player_id, card_id, text_answer)
+             VALUES (:rid, :qid, :pid, :cid, :txt)
+             ON DUPLICATE KEY UPDATE card_id = VALUES(card_id), text_answer = VALUES(text_answer)'
         );
         $ins->execute([
             'rid' => (int) $room['id'],
             'qid' => $qId,
             'pid' => (int) $player['id'],
             'cid' => $cardId,
+            'txt' => $textAnswer,
         ]);
 
         GameStateService::bumpVersion($pdo, (int) $room['id']);
@@ -181,7 +203,9 @@ final class PlayerController
     }
 
     /**
-     * Фиксация итогового ответа команды Капитаном в Фазе 2
+     * Фиксация итогового ответа команды Капитаном в Фазе 2.
+     * Для choice: +points / -points сразу.
+     * Для free_text: сохраняется текст с is_reviewed = 0 до проверки ведущим.
      */
     public function submitTeamAnswer(Request $request, string $code): void
     {
@@ -195,7 +219,11 @@ final class PlayerController
             Response::error('Приём ответов закрыт', 422);
         }
 
-        $token = $request->header('X-Player-Token') ?? (string) $request->input('session_token', '');
+        $token = $this->extractPlayerToken($request);
+        if ($token === '') {
+            Response::error('Игрок не авторизован в комнате', 401);
+        }
+
         $pStmt = $pdo->prepare(
             'SELECT rp.id, rp.team_id, rt.captain_player_id
              FROM room_players rp
@@ -207,48 +235,70 @@ final class PlayerController
         $player = $pStmt->fetch();
 
         if (!$player) {
-            Response::error('Игрок не найден', 401);
+            Response::error('Игрок не авторизован в комнате', 401);
         }
 
         if ((int) $player['captain_player_id'] !== (int) $player['id']) {
             Response::error('Только капитан может зафиксировать ответ команды', 403);
         }
 
-        $cardId = (int) $request->input('card_id', 0);
         $qId = (int) $room['current_question_id'];
         $teamId = (int) $player['team_id'];
 
-        // Проверяем карточку и номинал вопроса
-        $cStmt = $pdo->prepare(
-            'SELECT qc.is_correct, q.points
-             FROM question_cards qc
-             JOIN questions q ON q.id = qc.question_id
-             WHERE qc.id = :cid AND qc.question_id = :qid
-             LIMIT 1'
-        );
-        $cStmt->execute(['cid' => $cardId, 'qid' => $qId]);
-        $cardInfo = $cStmt->fetch();
+        $qStmt = $pdo->prepare('SELECT question_type, points FROM questions WHERE id = :qid LIMIT 1');
+        $qStmt->execute(['qid' => $qId]);
+        $questionInfo = $qStmt->fetch();
 
-        if (!$cardInfo) {
-            Response::error('Вариант ответа не найден', 404);
+        if (!$questionInfo) {
+            Response::error('Вопрос не найден', 404);
         }
 
-        $isCorrect = (int) $cardInfo['is_correct'] === 1;
-        $pointsAwarded = $isCorrect ? (int) $cardInfo['points'] : 0;
+        $qType = (string) ($questionInfo['question_type'] ?? 'choice');
+        $questionPoints = (int) $questionInfo['points'];
+
+        $cardId = null;
+        $textAnswer = null;
+        $isCorrect = 0;
+        $isReviewed = 1;
+        $pointsAwarded = 0;
+
+        if ($qType === 'free_text') {
+            $textAnswer = mb_substr(trim((string) $request->input('text_answer', '')), 0, 500);
+            if ($textAnswer === '') {
+                Response::error('Введите ответ команды перед отправкой', 422);
+            }
+            $isReviewed = 0;
+            $pointsAwarded = 0;
+        } else {
+            $cardId = (int) $request->input('card_id', 0);
+            $cStmt = $pdo->prepare(
+                'SELECT is_correct FROM question_cards WHERE id = :cid AND question_id = :qid LIMIT 1'
+            );
+            $cStmt->execute(['cid' => $cardId, 'qid' => $qId]);
+            $cardInfo = $cStmt->fetch();
+
+            if (!$cardInfo) {
+                Response::error('Вариант ответа не найден', 404);
+            }
+
+            $isCorrect = (int) $cardInfo['is_correct'] === 1 ? 1 : 0;
+            $pointsAwarded = $isCorrect ? $questionPoints : -$questionPoints;
+        }
 
         $pdo->beginTransaction();
         try {
-            // Записываем и свой голос капитана в player_votes для личной статистики
+            // Записываем голос капитана в player_votes
             $vIns = $pdo->prepare(
-                'INSERT INTO player_votes (room_id, question_id, player_id, card_id)
-                 VALUES (:rid, :qid, :pid, :cid)
-                 ON DUPLICATE KEY UPDATE card_id = VALUES(card_id)'
+                'INSERT INTO player_votes (room_id, question_id, player_id, card_id, text_answer)
+                 VALUES (:rid, :qid, :pid, :cid, :txt)
+                 ON DUPLICATE KEY UPDATE card_id = VALUES(card_id), text_answer = VALUES(text_answer)'
             );
             $vIns->execute([
                 'rid' => (int) $room['id'],
                 'qid' => $qId,
                 'pid' => (int) $player['id'],
                 'cid' => $cardId,
+                'txt' => $textAnswer,
             ]);
 
             // Фиксируем ответ команды (один раз за раунд)
@@ -260,19 +310,21 @@ final class PlayerController
             }
 
             $taIns = $pdo->prepare(
-                'INSERT INTO team_answers (room_id, question_id, team_id, card_id, is_correct, points_awarded)
-                 VALUES (:rid, :qid, :tid, :cid, :correct, :pts)'
+                'INSERT INTO team_answers (room_id, question_id, team_id, card_id, text_answer, is_correct, is_reviewed, points_awarded)
+                 VALUES (:rid, :qid, :tid, :cid, :txt, :correct, :reviewed, :pts)'
             );
             $taIns->execute([
-                'rid'     => (int) $room['id'],
-                'qid'     => $qId,
-                'tid'     => $teamId,
-                'cid'     => $cardId,
-                'correct' => $isCorrect ? 1 : 0,
-                'pts'     => $pointsAwarded,
+                'rid'      => (int) $room['id'],
+                'qid'      => $qId,
+                'tid'      => $teamId,
+                'cid'      => $cardId,
+                'txt'      => $textAnswer,
+                'correct'  => $isCorrect,
+                'reviewed' => $isReviewed,
+                'pts'      => $pointsAwarded,
             ]);
 
-            if ($pointsAwarded > 0) {
+            if ($pointsAwarded !== 0) {
                 $scoreUpd = $pdo->prepare('UPDATE room_teams SET score = score + :pts WHERE id = :tid');
                 $scoreUpd->execute(['pts' => $pointsAwarded, 'tid' => $teamId]);
             }
@@ -285,5 +337,20 @@ final class PlayerController
             $pdo->rollBack();
             Response::error('Ошибка отправки ответа: ' . $e->getMessage(), 500);
         }
+    }
+
+    private function extractPlayerToken(Request $request): string
+    {
+        $headerToken = trim((string) ($request->header('X-Player-Token') ?? ''));
+        if ($headerToken !== '') {
+            return $headerToken;
+        }
+
+        $inputToken = trim((string) $request->input('session_token', ''));
+        if ($inputToken !== '') {
+            return $inputToken;
+        }
+
+        return trim((string) ($_GET['session_token'] ?? ''));
     }
 }

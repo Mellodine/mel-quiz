@@ -106,6 +106,7 @@ if (str_starts_with($path, '/api')) {
         $router->post('/api/rooms/{code}/play-card', [HostController::class, 'playCard']);
         $router->post('/api/rooms/{code}/start-voting', [HostController::class, 'startVoting']);
         $router->post('/api/rooms/{code}/reveal-answer', [HostController::class, 'revealAnswer']);
+        $router->post('/api/rooms/{code}/grade-answer', [HostController::class, 'gradeTeamAnswer']); // <-- ДОБАВИТЬ ЭТУ СТРОКУ
         $router->post('/api/rooms/{code}/back-to-board', [HostController::class, 'backToBoard']);
         $router->post('/api/rooms/{code}/finish', [HostController::class, 'finishGame']);
 

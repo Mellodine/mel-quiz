@@ -301,4 +301,74 @@ final class HostController
 
         Response::json(['success' => true]);
     }
+
+    /**
+     * Ручная проверка текстового ответа команды ведущим (вопросы типа free_text).
+     * Верный ответ: +points, неверный ответ: -points.
+     */
+    public function gradeTeamAnswer(Request $request, string $code): void
+    {
+        $pdo = Database::getConnection();
+        $room = $this->requireHostRoom($pdo, $request, $code);
+
+        if (empty($room['current_question_id'])) {
+            Response::error('Нет активного вопроса', 422);
+        }
+
+        $teamId = (int) $request->input('team_id', 0);
+        $isCorrect = !empty($request->input('is_correct'));
+        $qId = (int) $room['current_question_id'];
+        $roomId = (int) $room['id'];
+
+        $qStmt = $pdo->prepare('SELECT points FROM questions WHERE id = :qid LIMIT 1');
+        $qStmt->execute(['qid' => $qId]);
+        $questionPoints = (int) ($qStmt->fetchColumn() ?: 0);
+
+        $taStmt = $pdo->prepare(
+            'SELECT id, points_awarded FROM team_answers WHERE room_id = :rid AND question_id = :qid AND team_id = :tid LIMIT 1'
+        );
+        $taStmt->execute(['rid' => $roomId, 'qid' => $qId, 'tid' => $teamId]);
+        $existingAnswer = $taStmt->fetch();
+
+        if (!$existingAnswer) {
+            Response::error('Команда не отправила ответ на этот вопрос', 422);
+        }
+
+        $oldAwarded = (int) $existingAnswer['points_awarded'];
+        $newAwarded = $isCorrect ? $questionPoints : -$questionPoints;
+        $delta = $newAwarded - $oldAwarded;
+
+        $pdo->beginTransaction();
+        try {
+            $upd = $pdo->prepare(
+                'UPDATE team_answers
+                 SET is_correct = :correct,
+                     is_reviewed = 1,
+                     points_awarded = :pts
+                 WHERE id = :id'
+            );
+            $upd->execute([
+                'correct' => $isCorrect ? 1 : 0,
+                'pts'     => $newAwarded,
+                'id'      => (int) $existingAnswer['id'],
+            ]);
+
+            if ($delta !== 0) {
+                $scoreUpd = $pdo->prepare('UPDATE room_teams SET score = score + :delta WHERE id = :tid AND room_id = :rid');
+                $scoreUpd->execute([
+                    'delta' => $delta,
+                    'tid'   => $teamId,
+                    'rid'   => $roomId,
+                ]);
+            }
+
+            GameStateService::bumpVersion($pdo, $roomId);
+            $pdo->commit();
+
+            Response::json(['success' => true]);
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            Response::error('Ошибка оценки ответа: ' . $e->getMessage(), 500);
+        }
+    }
 }

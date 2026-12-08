@@ -29,10 +29,6 @@ final class GameStateService
         $stmt->execute(['id' => $roomId]);
     }
 
-    /**
-     * Собирает актуальное состояние комнаты для ТВ, Пульта и Игроков.
-     * $role: 'tv' | 'host' | 'player'
-     */
     public static function buildState(PDO $pdo, array $room, string $role = 'tv'): array
     {
         $roomId = (int) $room['id'];
@@ -121,28 +117,29 @@ final class GameStateService
             $t['players'] = $playersByTeam[$tId] ?? [];
         }
 
-        // 3. Табло вопросов (группировка на фронтенде по points)
+        // 3. Табло вопросов (группировка по категориям и номиналам)
         $qStmt = $pdo->prepare(
-            'SELECT q.id, q.title, q.points, q.time_limit_sec, q.sort_order, rq.is_played
+            'SELECT q.id, q.title, q.question_type, q.category, q.points, q.time_limit_sec, q.sort_order, rq.is_played
              FROM room_questions rq
              JOIN questions q ON q.id = rq.question_id
              WHERE rq.room_id = :rid
-             ORDER BY q.points ASC, q.sort_order ASC, q.id ASC'
+             ORDER BY q.category ASC, q.points ASC, q.sort_order ASC, q.id ASC'
         );
         $qStmt->execute(['rid' => $roomId]);
         $boardQuestions = $qStmt->fetchAll();
         foreach ($boardQuestions as &$bq) {
             $bq['id'] = (int) $bq['id'];
+            $bq['question_type'] = $bq['question_type'] ?? 'choice';
+            $bq['category'] = $bq['category'] ?: 'Общая тема';
             $bq['points'] = (int) $bq['points'];
             $bq['time_limit_sec'] = (int) $bq['time_limit_sec'];
             $bq['is_played'] = (int) $bq['is_played'];
-            // Скрываем заголовок вопроса на общем табло, пока он не выбран
             if ($role !== 'host' && (int) $room['current_question_id'] !== $bq['id'] && !$bq['is_played']) {
                 $bq['title'] = null;
             }
         }
 
-        // 4. Активный вопрос (если идёт презентация, голосование или показ ответа)
+        // 4. Активный вопрос
         $currentQuestion = null;
         $votes = [];
         $teamAnswers = [];
@@ -150,9 +147,20 @@ final class GameStateService
         if (!empty($room['current_question_id'])) {
             $currQId = (int) $room['current_question_id'];
             $cqStmt = $pdo->prepare(
-                'SELECT q.*, m.file_path AS answer_media_path, m.media_type AS answer_media_type, m.original_name AS answer_media_name
+                'SELECT q.*,
+                        m.file_path AS answer_media_path,
+                        m.media_type AS answer_media_type,
+                        m.original_name AS answer_media_name,
+                        aa.file_path AS answer_audio_path,
+                        aa.media_type AS answer_audio_type,
+                        aa.original_name AS answer_audio_name,
+                        bg.file_path AS bg_image_path,
+                        bg.media_type AS bg_image_type,
+                        bg.original_name AS bg_image_name
                  FROM questions q
                  LEFT JOIN media_files m ON m.id = q.answer_media_id
+                 LEFT JOIN media_files aa ON aa.id = q.answer_audio_id
+                 LEFT JOIN media_files bg ON bg.id = q.bg_image_id
                  WHERE q.id = :qid LIMIT 1'
             );
             $cqStmt->execute(['qid' => $currQId]);
@@ -179,7 +187,6 @@ final class GameStateService
                         'text_content' => $c['text_content'],
                         'start_sec'    => $c['start_sec'] !== null ? (float) $c['start_sec'] : 0.0,
                         'end_sec'      => $c['end_sec'] !== null ? (float) $c['end_sec'] : null,
-                        // Флаг правильного ответа отдаём игрокам/ТВ только в фазе answer_reveal
                         'is_correct'   => $revealAnswer ? (int) $c['is_correct'] : null,
                         'media'        => $c['media_id'] ? [
                             'url'           => '/' . ltrim($c['media_path'], '/'),
@@ -190,28 +197,44 @@ final class GameStateService
                 }
 
                 $currentQuestion = [
-                    'id'             => $currQId,
-                    'title'          => $cq['title'],
-                    'points'         => (int) $cq['points'],
-                    'time_limit_sec' => (int) $cq['time_limit_sec'],
-                    'cards'          => $cards,
-                    'answer'         => $revealAnswer ? [
-                        'type'      => $cq['answer_type'],
-                        'text'      => $cq['answer_text'],
-                        'start_sec' => $cq['answer_start_sec'] !== null ? (float) $cq['answer_start_sec'] : 0.0,
-                        'end_sec'   => $cq['answer_end_sec'] !== null ? (float) $cq['answer_end_sec'] : null,
-                        'media'     => $cq['answer_media_id'] ? [
+                    'id'                => $currQId,
+                    'title'             => $cq['title'],
+                    'question_type'     => $cq['question_type'] ?? 'choice',
+                    'category'          => $cq['category'] ?: 'Общая тема',
+                    'points'            => (int) $cq['points'],
+                    'time_limit_sec'    => (int) $cq['time_limit_sec'],
+                    'bg_color'          => $cq['bg_color'] ?: null,
+                    'card_color'        => $cq['card_color'] ?: null,
+                    'show_audio_titles' => !empty($cq['show_audio_titles']) ? 1 : 0,
+                    'bg_image'          => $cq['bg_image_id'] ? [
+                        'url'           => '/' . ltrim($cq['bg_image_path'], '/'),
+                        'media_type'    => $cq['bg_image_type'],
+                        'original_name' => $cq['bg_image_name'],
+                    ] : null,
+                    'cards'             => $cards,
+                    'answer'            => $revealAnswer ? [
+                        'type'            => $cq['answer_type'],
+                        'text'            => $cq['answer_text'],
+                        'start_sec'       => $cq['answer_start_sec'] !== null ? (float) $cq['answer_start_sec'] : 0.0,
+                        'end_sec'         => $cq['answer_end_sec'] !== null ? (float) $cq['answer_end_sec'] : null,
+                        'media'           => $cq['answer_media_id'] ? [
                             'url'           => '/' . ltrim($cq['answer_media_path'], '/'),
                             'media_type'    => $cq['answer_media_type'],
                             'original_name' => $cq['answer_media_name'],
                         ] : null,
+                        'audio'           => $cq['answer_audio_id'] ? [
+                            'url'           => '/' . ltrim($cq['answer_audio_path'], '/'),
+                            'media_type'    => $cq['answer_audio_type'],
+                            'original_name' => $cq['answer_audio_name'],
+                        ] : null,
+                        'audio_start_sec' => $cq['answer_audio_start_sec'] !== null ? (float) $cq['answer_audio_start_sec'] : 0.0,
+                        'audio_end_sec'   => $cq['answer_audio_end_sec'] !== null ? (float) $cq['answer_audio_end_sec'] : null,
                     ] : null,
                 ];
             }
 
-            // Голоса-подсказки игроков по текущему вопросу
             $vStmt = $pdo->prepare(
-                'SELECT pv.player_id, pv.card_id, rp.team_id
+                'SELECT pv.player_id, pv.card_id, pv.text_answer, rp.team_id, rp.name AS player_name
                  FROM player_votes pv
                  JOIN room_players rp ON rp.id = pv.player_id
                  WHERE pv.room_id = :rid AND pv.question_id = :qid'
@@ -219,30 +242,34 @@ final class GameStateService
             $vStmt->execute(['rid' => $roomId, 'qid' => $currQId]);
             foreach ($vStmt->fetchAll() as $v) {
                 $votes[] = [
-                    'player_id' => (int) $v['player_id'],
-                    'team_id'   => (int) $v['team_id'],
-                    'card_id'   => (int) $v['card_id'],
+                    'player_id'   => (int) $v['player_id'],
+                    'player_name' => $v['player_name'],
+                    'team_id'     => (int) $v['team_id'],
+                    'card_id'     => $v['card_id'] ? (int) $v['card_id'] : null,
+                    'text_answer' => $v['text_answer'],
                 ];
             }
 
-            // Зафиксированные ответы команд (капитанов)
             $taStmt = $pdo->prepare(
-                'SELECT team_id, card_id, is_correct, points_awarded
+                'SELECT team_id, card_id, text_answer, is_correct, is_reviewed, points_awarded
                  FROM team_answers
                  WHERE room_id = :rid AND question_id = :qid'
             );
             $taStmt->execute(['rid' => $roomId, 'qid' => $currQId]);
+            $canSeeAnswers = ($room['status'] === 'answer_reveal' || $role === 'host');
             foreach ($taStmt->fetchAll() as $ta) {
                 $teamAnswers[] = [
                     'team_id'        => (int) $ta['team_id'],
-                    'card_id'        => (int) $ta['card_id'],
-                    'is_correct'     => ($room['status'] === 'answer_reveal' || $role === 'host') ? (int) $ta['is_correct'] : null,
+                    'card_id'        => $ta['card_id'] ? (int) $ta['card_id'] : null,
+                    'text_answer'    => ($canSeeAnswers || $role === 'player') ? $ta['text_answer'] : null,
+                    'is_correct'     => $canSeeAnswers ? (int) $ta['is_correct'] : null,
+                    'is_reviewed'    => (int) $ta['is_reviewed'],
                     'points_awarded' => (int) $ta['points_awarded'],
                 ];
             }
         }
 
-        // 5. Финальная статистика (когда status === 'finished')
+        // 5. Финальная статистика
         $leaderboard = null;
         if ($room['status'] === 'finished') {
             $leaderboard = self::buildFinalLeaderboard($pdo, $roomId, $teams, $playersMap);
@@ -273,11 +300,9 @@ final class GameStateService
 
     private static function buildFinalLeaderboard(PDO $pdo, int $roomId, array $teams, array $playersMap): array
     {
-        // Сортируем команды по очкам по убыванию
         $sortedTeams = $teams;
         usort($sortedTeams, fn($a, $b) => $b['score'] <=> $a['score']);
 
-        // Персональная статистика игроков на основе player_votes + question_cards
         $stmt = $pdo->prepare(
             'SELECT pv.player_id,
                     COUNT(pv.id) AS total_votes,
