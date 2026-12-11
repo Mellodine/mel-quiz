@@ -11,7 +11,7 @@ final class GameStateService
     public static function getRoomByCode(PDO $pdo, string $roomCode): ?array
     {
         $stmt = $pdo->prepare(
-            'SELECT r.*, p.title AS project_title, p.description AS project_description
+            'SELECT r.*, p.title AS project_title, p.description AS project_description, p.theme_settings AS project_theme_settings
              FROM rooms r
              JOIN projects p ON p.id = r.project_id
              WHERE r.room_code = :code
@@ -275,6 +275,14 @@ final class GameStateService
             $leaderboard = self::buildFinalLeaderboard($pdo, $roomId, $teams, $playersMap);
         }
 
+        $themeSettings = [];
+        if (!empty($room['project_theme_settings'])) {
+            $decodedTheme = json_decode((string) $room['project_theme_settings'], true);
+            if (is_array($decodedTheme)) {
+                $themeSettings = $decodedTheme;
+            }
+        }
+
         return [
             'room' => [
                 'id'                  => $roomId,
@@ -288,6 +296,7 @@ final class GameStateService
                 'timer_remaining_sec' => $timerRemainingSec,
                 'state_version'       => (int) $room['state_version'],
                 'server_time_ms'      => $nowMs,
+                'theme'               => $themeSettings,
             ],
             'teams'            => $teams,
             'board_questions'  => $boardQuestions,

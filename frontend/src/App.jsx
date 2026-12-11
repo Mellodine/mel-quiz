@@ -8,6 +8,7 @@ import ProjectEditorPage from './pages/admin/ProjectEditorPage';
 import TvScreenPage from './pages/game/TvScreenPage';
 import HostPanelPage from './pages/game/HostPanelPage';
 import PlayerGamePage from './pages/game/PlayerGamePage';
+import DesignPage from './pages/admin/DesignPage';
 
 function Placeholder({ title }) {
   return (
@@ -31,6 +32,7 @@ export default function App() {
           <Route path="projects/:projectId" element={<ProjectEditorPage />} />
           <Route path="media" element={<MediaPage />} />
           <Route path="avatars" element={<AvatarsPage />} />
+          <Route path="design" element={<DesignPage />} />
         </Route>
 
         {/* Игровые экраны */}

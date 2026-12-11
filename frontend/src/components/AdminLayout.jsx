@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { FolderKanban, Film, Smile, LogOut, Sparkles } from 'lucide-react';
+import { FolderKanban, Film, Smile, LogOut, Sparkles, Palette } from 'lucide-react';
 import { apiRequest, getToken, removeToken } from '../api/client';
 
 export default function AdminLayout() {
@@ -39,8 +39,9 @@ export default function AdminLayout() {
     );
   }
 
-  const navItems = [
+const navItems = [
     { to: '/admin/projects', label: 'Проекты квизов', icon: FolderKanban },
+    { to: '/admin/design', label: 'Оформление экрана', icon: Palette },
     { to: '/admin/media', label: 'Медиатека', icon: Film },
     { to: '/admin/avatars', label: 'Галерея аватаров', icon: Smile },
   ];

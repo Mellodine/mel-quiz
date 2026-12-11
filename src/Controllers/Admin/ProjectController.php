@@ -12,13 +12,22 @@ use Throwable;
 
 final class ProjectController
 {
+    private function decodeTheme(?string $raw): array
+    {
+        if (!$raw) {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : [];
+    }
+
     public function index(Request $request): void
     {
         $admin = Auth::requireAdmin($request);
         $pdo = Database::getConnection();
 
         $stmt = $pdo->prepare(
-            'SELECT p.id, p.title, p.description, p.status, p.created_at, p.updated_at,
+            'SELECT p.id, p.title, p.description, p.status, p.theme_settings, p.created_at, p.updated_at,
                     COUNT(q.id) AS questions_count
              FROM projects p
              LEFT JOIN questions q ON q.project_id = p.id
@@ -40,6 +49,7 @@ final class ProjectController
         foreach ($items as &$item) {
             $item['id'] = (int) $item['id'];
             $item['questions_count'] = (int) $item['questions_count'];
+            $item['theme_settings'] = $this->decodeTheme($item['theme_settings'] ?? null);
 
             $roomStmt->execute(['pid' => $item['id']]);
             $lastRoom = $roomStmt->fetch();
@@ -70,7 +80,7 @@ final class ProjectController
         $pdo = Database::getConnection();
 
         $stmt = $pdo->prepare(
-            'SELECT id, title, description, status, created_at, updated_at
+            'SELECT id, title, description, status, theme_settings, created_at, updated_at
              FROM projects
              WHERE id = :id AND user_id = :user_id
              LIMIT 1'
@@ -86,6 +96,7 @@ final class ProjectController
         }
 
         $project['id'] = (int) $project['id'];
+        $project['theme_settings'] = $this->decodeTheme($project['theme_settings'] ?? null);
 
         Response::json([
             'success' => true,
@@ -126,7 +137,7 @@ final class ProjectController
         $admin = Auth::requireAdmin($request);
         $pdo = Database::getConnection();
 
-        $stmt = $pdo->prepare('SELECT id, title, description, status FROM projects WHERE id = :id AND user_id = :user_id LIMIT 1');
+        $stmt = $pdo->prepare('SELECT id, title, description, status, theme_settings FROM projects WHERE id = :id AND user_id = :user_id LIMIT 1');
         $stmt->execute(['id' => (int) $id, 'user_id' => $admin['id']]);
         $existing = $stmt->fetch();
 
@@ -137,6 +148,7 @@ final class ProjectController
         $title = trim((string) $request->input('title', $existing['title']));
         $description = $request->input('description', $existing['description']);
         $status = (string) $request->input('status', $existing['status']);
+        $incomingTheme = $request->input('theme_settings', null);
 
         if ($title === '') {
             Response::error('Название проекта не может быть пустым', 422);
@@ -146,7 +158,6 @@ final class ProjectController
             $status = $existing['status'];
         }
 
-        // Проверяем: публиковать можно при наличии хотя бы 1 вопроса
         if ($status === 'published') {
             $qStmt = $pdo->prepare('SELECT COUNT(*) FROM questions WHERE project_id = :pid');
             $qStmt->execute(['pid' => (int) $id]);
@@ -155,17 +166,27 @@ final class ProjectController
             }
         }
 
+        $themeJson = $existing['theme_settings'];
+        if (is_array($incomingTheme)) {
+            $themeJson = json_encode($incomingTheme, JSON_UNESCAPED_UNICODE);
+        }
+
         $upd = $pdo->prepare(
             'UPDATE projects
-             SET title = :title, description = :description, status = :status
+             SET title = :title, description = :description, status = :status, theme_settings = :theme_settings
              WHERE id = :id'
         );
         $upd->execute([
-            'title'       => mb_substr($title, 0, 255),
-            'description' => $description !== null && trim((string) $description) !== '' ? trim((string) $description) : null,
-            'status'      => $status,
-            'id'          => (int) $id,
+            'title'          => mb_substr($title, 0, 255),
+            'description'    => $description !== null && trim((string) $description) !== '' ? trim((string) $description) : null,
+            'status'         => $status,
+            'theme_settings' => $themeJson,
+            'id'             => (int) $id,
         ]);
+
+        // Увеличиваем state_version активных комнат проекта, чтобы экран ТВ сразу обновил оформление
+        $pdo->prepare('UPDATE rooms SET state_version = state_version + 1 WHERE project_id = :pid')
+            ->execute(['pid' => (int) $id]);
 
         Response::json(['success' => true]);
     }
@@ -181,10 +202,6 @@ final class ProjectController
         Response::json(['success' => true]);
     }
 
-    /**
-     * Запуск игры по проекту: создаёт комнату, генерирует room_code и host_token,
-     * привязывает все вопросы проекта к табло комнаты (room_questions).
-     */
     public function launch(Request $request, string $id): void
     {
         $admin = Auth::requireAdmin($request);
@@ -212,7 +229,6 @@ final class ProjectController
 
         $pdo->beginTransaction();
         try {
-            // Генерируем уникальный 4-символьный код комнаты (без похожих символов 0/O, 1/I)
             $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
             $roomCode = '';
             for ($attempt = 0; $attempt < 15; $attempt++) {
@@ -246,7 +262,6 @@ final class ProjectController
             ]);
             $roomId = (int) $pdo->lastInsertId();
 
-            // Копируем вопросы проекта в табло комнаты
             $rqIns = $pdo->prepare('INSERT INTO room_questions (room_id, question_id, is_played) VALUES (:room_id, :question_id, 0)');
             foreach ($questionIds as $qId) {
                 $rqIns->execute([
@@ -270,10 +285,6 @@ final class ProjectController
         }
     }
 
-    /**
-     * Полный сброс текущей комнаты проекта в исходное состояние (lobby)
-     * Срабатывает только при явном нажатии кнопки «Сбросить игру» в админке.
-     */
     public function resetRoom(Request $request, string $id): void
     {
         $admin = Auth::requireAdmin($request);
@@ -297,13 +308,11 @@ final class ProjectController
 
         $pdo->beginTransaction();
         try {
-            // 1. Удаляем ответы команд, голоса игроков, самих игроков и команды
             $pdo->prepare('DELETE FROM team_answers WHERE room_id = :rid')->execute(['rid' => $roomId]);
             $pdo->prepare('DELETE FROM player_votes WHERE room_id = :rid')->execute(['rid' => $roomId]);
             $pdo->prepare('DELETE FROM room_players WHERE room_id = :rid')->execute(['rid' => $roomId]);
             $pdo->prepare('DELETE FROM room_teams WHERE room_id = :rid')->execute(['rid' => $roomId]);
 
-            // 2. Синхронизируем актуальный список вопросов проекта на табло и сбрасываем is_played
             $pdo->prepare('DELETE FROM room_questions WHERE room_id = :rid')->execute(['rid' => $roomId]);
             $qStmt = $pdo->prepare('SELECT id FROM questions WHERE project_id = :pid ORDER BY points ASC, sort_order ASC, id ASC');
             $qStmt->execute(['pid' => (int) $id]);
@@ -312,7 +321,6 @@ final class ProjectController
                 $rqIns->execute(['rid' => $roomId, 'qid' => (int) $qId]);
             }
 
-            // 3. Переводим комнату в lobby и инкрементируем state_version
             $upd = $pdo->prepare(
                 'UPDATE rooms
                  SET status = :status,
